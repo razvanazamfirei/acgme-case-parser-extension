@@ -117,9 +117,12 @@ bun run build
 Validation and status messages appear in the popup.
 
 For a documented combined spinal-epidural, select `CSE (Spinal + Epidural)`.
-The extension checks Spinal and Epidural on the same case and leaves the
-separate CSE box clear. Use `GA + CSE` when the case also includes general
+For a documented dural puncture epidural, select `DPE (Spinal + Epidural)`.
+Both options check Spinal and Epidural on the same case and leave the separate
+CSE box clear. Use `GA + CSE` or `GA + DPE` when the case also includes general
 anesthesia. Automatic submission stops if a required selection is missing.
+An entry labeled only `Epidural` selects Epidural alone. Verify the technique
+in the procedure record before changing it to DPE.
 
 ![Action Status](assets/screenshots/04-actions.png)
 

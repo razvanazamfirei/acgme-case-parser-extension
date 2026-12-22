@@ -45,20 +45,22 @@ const ANESTHESIA_MAP = {
   "PNB Single": "156648",
 };
 
-// Keep one case for a combined spinal-epidural and credit both techniques.
+// Keep the source label in the popup and select both components on one case.
 function anesthesiaTechniques(anesthesia) {
-  if (anesthesia === "CSE") return ["Spinal", "Epidural"];
-  if (anesthesia === "GA; CSE") return ["GA", "Spinal", "Epidural"];
+  if (anesthesia === "CSE" || anesthesia === "DPE")
+    return ["Spinal", "Epidural"];
+  if (anesthesia === "GA; CSE" || anesthesia === "GA; DPE")
+    return ["GA", "Spinal", "Epidural"];
   return [anesthesia];
 }
 
-function cseError(anesthesia) {
+function anesthesiaSelectionError(anesthesia) {
   const techniques = anesthesiaTechniques(anesthesia);
   if (techniques.length === 1) return null;
   for (const technique of techniques) {
     const input = document.getElementById(ANESTHESIA_MAP[technique]);
     if (!input?.checked || input.matches(":disabled"))
-      return `CSE requires ${technique}. Check the anesthesia selections in ACGME before submitting.`;
+      return `${anesthesia} requires ${technique}. Check the anesthesia selections in ACGME before submitting.`;
   }
   if (document.getElementById("156646")?.checked)
     return "Clear the separate CSE checkbox and verify Spinal and Epidural in ACGME before submitting.";
@@ -671,7 +673,7 @@ function fillCase(caseData) {
       const code = ANESTHESIA_MAP[technique];
       return code && checkProcedure(code);
     });
-    const error = cseError(caseData.anesthesia);
+    const error = anesthesiaSelectionError(caseData.anesthesia);
     if (error) {
       result.success = false;
       result.errors.push(error);
@@ -923,7 +925,7 @@ function getVisibleErrors() {
 }
 
 async function submitCase(anesthesia) {
-  const error = cseError(anesthesia);
+  const error = anesthesiaSelectionError(anesthesia);
   if (error) return { success: false, errors: [error] };
   // Primary selector matches the actual ACGME submit button id; fallbacks
   // are kept in case the page structure changes.

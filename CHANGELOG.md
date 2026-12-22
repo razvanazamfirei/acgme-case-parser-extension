@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- Combined spinal-epidural cases select Spinal and Epidural together. Cases
-  imported as `GA; CSE` also retain GA. The extension checks these selections
-  before submitting a case.
+- Combined spinal-epidural (CSE) and dural puncture epidural (DPE) cases
+  select Spinal and Epidural together. Cases imported as `GA; CSE` or
+  `GA; DPE` also retain GA. The extension checks these selections before
+  submitting a case.
 
 ## 1.5.3 - 2026-12-22
 

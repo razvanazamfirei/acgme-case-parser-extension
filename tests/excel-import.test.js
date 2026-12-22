@@ -23,6 +23,22 @@ const headers = [
 
 const exports = [
   {
+    name: "dpe",
+    procedure: "DPE",
+    category: "Vaginal Delivery",
+    block: "Lumbar",
+    anesthesia: "DPE",
+    vascularAccess: "",
+  },
+  {
+    name: "dural-puncture",
+    procedure: "Dural puncture epidural",
+    category: "Vaginal Delivery",
+    block: "Lumbar",
+    anesthesia: "DPE",
+    vascularAccess: "",
+  },
+  {
     name: "cse",
     procedure: "CSE",
     category: "Vaginal Delivery",
@@ -141,6 +157,12 @@ it.each([
   ["CSE", "CSE"],
   ["GA; CSE", "GA; CSE"],
   ["Combined spinal–epidural", "CSE"],
+  ["dpe", "DPE"],
+  ["Dural-puncture epidural (DPE)", "DPE"],
+  ["GA; DPE", "GA; DPE"],
+  ["GA; Dural puncture epidural", "GA; DPE"],
+  ["Epidural", "Epidural"],
+  ["No DPE", "No DPE"],
 ])("imports %s from the Anesthesia Type column", async (input, expected) => {
   const worksheet = xlsx.utils.aoa_to_sheet([
     [

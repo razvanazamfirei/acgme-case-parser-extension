@@ -98,7 +98,9 @@ export function isNeuraxialBlockAnesthesia(anesthesia) {
     normalized === "Spinal" ||
     normalized === "Epidural" ||
     normalized === "CSE" ||
-    normalized === "GA; CSE"
+    normalized === "GA; CSE" ||
+    normalized === "DPE" ||
+    normalized === "GA; DPE"
   );
 }
 

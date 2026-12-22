@@ -21,6 +21,7 @@ const STANDALONE_PROCEDURE_MAP = {
   "Epidural Blood Patch": { anesthesia: "Epidural" },
   Epidural: { anesthesia: "Epidural" },
   CSE: { anesthesia: "CSE" },
+  DPE: { anesthesia: "DPE" },
   Spinal: { anesthesia: "Spinal" },
   "Peripheral nerve block": { anesthesia: "PNB Single" },
 };
@@ -36,8 +37,12 @@ const STANDALONE_PROCEDURE_MAP_LOWER = Object.fromEntries(
 const METADATA_SHEET_NAMES = new Set(["_meta", "info"]);
 
 function normalizeTechnique(value) {
-  if (/^(?:CSE|combined spinal[ –-]epidural)$/i.test(value)) return "CSE";
-  if (/^GA;\s*CSE$/i.test(value)) return "GA; CSE";
+  const label = value.replace(/^GA\s*;\s*/i, "");
+  const prefix = label === value ? "" : "GA; ";
+  if (/^(?:CSE|combined spinal[ –-]epidural)$/i.test(label))
+    return `${prefix}CSE`;
+  if (/^(?:DPE|dural[ –-]puncture[ –-]epidural(?:\s*\(DPE\))?)$/i.test(label))
+    return `${prefix}DPE`;
   return value;
 }
 

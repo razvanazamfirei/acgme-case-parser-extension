@@ -983,6 +983,8 @@ describe("fillCase", () => {
   it.each([
     ["CSE", false, true, true],
     ["GA; CSE", true, true, true],
+    ["DPE", false, true, true],
+    ["GA; DPE", true, true, true],
     ["Spinal", false, true, false],
     ["Epidural", false, false, true],
     ["GA", true, false, false],
@@ -1001,38 +1003,47 @@ describe("fillCase", () => {
     },
   );
 
-  it("blocks a partial CSE fill even with warnings turned off", () => {
-    document.getElementById("1256332").remove();
-    const result = fillCase({
-      ...baseCase,
-      anesthesia: "CSE",
-      showWarnings: false,
-    });
-    expect(result.success).toBe(false);
-    expect(result.filled).not.toContain("anesthesia");
-    expect(result.errors[0]).toContain("Epidural");
-  });
+  it.each(["CSE", "DPE"])(
+    "blocks a partial %s fill even with warnings turned off",
+    (anesthesia) => {
+      document.getElementById("1256332").remove();
+      const result = fillCase({
+        ...baseCase,
+        anesthesia,
+        showWarnings: false,
+      });
+      expect(result.success).toBe(false);
+      expect(result.filled).not.toContain("anesthesia");
+      expect(result.errors[0]).toContain("Epidural");
+    },
+  );
 
-  it("rechecks both CSE components just before submission", async () => {
-    fillCase({ ...baseCase, anesthesia: "CSE" });
-    document.getElementById("1256331").checked = false;
-    const click = vi.spyOn(document.getElementById("submitButton"), "click");
-    const result = await submitCase("CSE");
-    expect(result.success).toBe(false);
-    expect(result.errors[0]).toContain("Spinal");
-    expect(click).not.toHaveBeenCalled();
-  });
+  it.each(["CSE", "DPE"])(
+    "rechecks both %s components just before submission",
+    async (anesthesia) => {
+      fillCase({ ...baseCase, anesthesia });
+      document.getElementById("1256331").checked = false;
+      const click = vi.spyOn(document.getElementById("submitButton"), "click");
+      const result = await submitCase(anesthesia);
+      expect(result.success).toBe(false);
+      expect(result.errors[0]).toContain("Spinal");
+      expect(click).not.toHaveBeenCalled();
+    },
+  );
 
-  it("refuses a second combined label or a missing GA component before saving", async () => {
-    fillCase({ ...baseCase, anesthesia: "GA; CSE" });
-    const click = vi.spyOn(document.getElementById("submitButton"), "click");
-    document.getElementById("156646").checked = true;
-    expect((await submitCase("GA; CSE")).success).toBe(false);
-    document.getElementById("156646").checked = false;
-    document.getElementById("1256330").checked = false;
-    expect((await submitCase("GA; CSE")).success).toBe(false);
-    expect(click).not.toHaveBeenCalled();
-  });
+  it.each(["GA; CSE", "GA; DPE"])(
+    "refuses an extra CSE checkbox or missing GA for %s before saving",
+    async (anesthesia) => {
+      fillCase({ ...baseCase, anesthesia });
+      const click = vi.spyOn(document.getElementById("submitButton"), "click");
+      document.getElementById("156646").checked = true;
+      expect((await submitCase(anesthesia)).success).toBe(false);
+      document.getElementById("156646").checked = false;
+      document.getElementById("1256330").checked = false;
+      expect((await submitCase(anesthesia)).success).toBe(false);
+      expect(click).not.toHaveBeenCalled();
+    },
+  );
 
   it("handles unknown anesthesia type gracefully", () => {
     const result = fillCase({ ...baseCase, anesthesia: "UNKNOWN_TYPE" });

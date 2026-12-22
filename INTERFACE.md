@@ -114,6 +114,7 @@ Behavior:
 | `Epidural Blood Patch`   | `Epidural`   |            |                             |
 | `Epidural`               | `Epidural`   |            |                             |
 | `CSE`                    | `CSE`        |            |                             |
+| `DPE`                    | `DPE`        |            |                             |
 | `Spinal`                 | `Spinal`     |            |                             |
 | `Peripheral nerve block` | `PNB Single` |            |                             |
 
@@ -139,9 +140,11 @@ Behavior:
 
 `Anesthesia Type`:
 
-- `GA`, `MAC`, `Spinal`, `Epidural`, `CSE`, `GA; CSE`, `PNB Continuous`, `PNB Single`
-- `CSE` selects Spinal and Epidural together. `GA; CSE` also selects GA.
-  The dedicated CSE checkbox stays clear. Both combinations use one entry.
+- `GA`, `MAC`, `Spinal`, `Epidural`, `CSE`, `GA; CSE`, `DPE`, `GA; DPE`, `PNB Continuous`, `PNB Single`
+- `CSE` and `DPE` select Spinal and Epidural together on one entry.
+  `GA; CSE` and `GA; DPE` also select GA. The dedicated CSE checkbox stays clear.
+  Both import formats recognize `Dural puncture epidural` as `DPE`.
+  `Epidural` alone selects only Epidural.
 
 Multi-value fields:
 
