@@ -1,6 +1,6 @@
 # ACGME Case Submitter User Guide
 
-Version: `1.5.3`
+Version: `1.5.4`
 
 ## 1. What this extension does
 
@@ -115,6 +115,11 @@ bun run build
 ![Case Review](assets/screenshots/03-review.png)
 
 Validation and status messages appear in the popup.
+
+For a documented combined spinal-epidural, select `CSE (Spinal + Epidural)`.
+The extension checks Spinal and Epidural on the same case and leaves the
+separate CSE box clear. Use `GA + CSE` when the case also includes general
+anesthesia. Automatic submission stops if a required selection is missing.
 
 ![Action Status](assets/screenshots/04-actions.png)
 

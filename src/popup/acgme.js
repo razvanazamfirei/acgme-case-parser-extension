@@ -78,7 +78,7 @@ export const ACGMEForm = {
         const submitResponse = await new Promise((resolve) => {
           chrome.tabs.sendMessage(
             tab.id,
-            { action: "submitCase" },
+            { action: "submitCase", anesthesia: caseData.anesthesia },
             (response) => {
               if (chrome.runtime.lastError) {
                 const msg = chrome.runtime.lastError.message || "";

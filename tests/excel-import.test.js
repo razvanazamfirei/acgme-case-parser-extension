@@ -23,6 +23,22 @@ const headers = [
 
 const exports = [
   {
+    name: "cse",
+    procedure: "CSE",
+    category: "Vaginal Delivery",
+    block: "Lumbar",
+    anesthesia: "CSE",
+    vascularAccess: "",
+  },
+  {
+    name: "combined",
+    procedure: "Combined spinal-epidural",
+    category: "Vaginal Delivery",
+    block: "Lumbar",
+    anesthesia: "CSE",
+    vascularAccess: "",
+  },
+  {
     name: "ob",
     procedure: "Epidural",
     category: "Vaginal Delivery",
@@ -120,7 +136,12 @@ describe.each(exports)("$name file uploads", (record) => {
   });
 });
 
-it("imports a regular case log CSV using its Anesthesia Type column", async () => {
+it.each([
+  ["MAC", "MAC"],
+  ["CSE", "CSE"],
+  ["GA; CSE", "GA; CSE"],
+  ["Combined spinal–epidural", "CSE"],
+])("imports %s from the Anesthesia Type column", async (input, expected) => {
   const worksheet = xlsx.utils.aoa_to_sheet([
     [
       "Case ID",
@@ -139,7 +160,7 @@ it("imports a regular case log CSV using its Anesthesia Type column", async () =
       "Adult",
       "Test",
       "2",
-      "MAC",
+      input,
       "Other",
     ],
   ]);
@@ -149,5 +170,5 @@ it("imports a regular case log CSV using its Anesthesia Type column", async () =
   );
   const { cases, formatType } = await Excel.parseFile(file);
   expect(formatType).toBe("caselog");
-  expect(cases[0]).toMatchObject({ caseId: "TEST-002", anesthesia: "MAC" });
+  expect(cases[0]).toMatchObject({ caseId: "TEST-002", anesthesia: expected });
 });

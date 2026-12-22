@@ -190,6 +190,34 @@ describe("ACGMEForm", () => {
       );
     }
 
+    it("passes the CSE selection to the pre-submit check", async () => {
+      mockFillSuccess();
+      document.getElementById("anesthesia").innerHTML =
+        '<option value="GA; CSE">GA + CSE</option>';
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
+        cb({ success: true }),
+      );
+      await ACGMEForm.fill(true);
+      expect(chrome.tabs.sendMessage.mock.calls[1][1]).toEqual({
+        action: "submitCase",
+        anesthesia: "GA; CSE",
+      });
+    });
+
+    it("does not submit if only one CSE component was selected", async () => {
+      chrome.tabs.query.mockResolvedValue([{ id: 42, url: ACGME_URL }]);
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
+        cb({
+          success: true,
+          result: { success: false, errors: ["CSE requires Epidural."] },
+        }),
+      );
+      const result = await ACGMEForm.fill(true);
+      expect(result.success).toBe(false);
+      expect(chrome.tabs.sendMessage).toHaveBeenCalledTimes(1);
+      expect(State.getCaseStatus(0)).toBe("pending");
+    });
+
     it("treats 'message channel closed' as submit success", async () => {
       mockFillSuccess();
       chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) => {

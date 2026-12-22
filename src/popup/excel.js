@@ -35,6 +35,12 @@ const STANDALONE_PROCEDURE_MAP_LOWER = Object.fromEntries(
 
 const METADATA_SHEET_NAMES = new Set(["_meta", "info"]);
 
+function normalizeTechnique(value) {
+  if (/^(?:CSE|combined spinal[ –-]epidural)$/i.test(value)) return "CSE";
+  if (/^GA;\s*CSE$/i.test(value)) return "GA; CSE";
+  return value;
+}
+
 export const Excel = {
   async parseFile(file) {
     return new Promise((resolve, reject) => {
@@ -43,7 +49,11 @@ export const Excel = {
       reader.onload = (e) => {
         try {
           const data = new Uint8Array(e.target.result);
-          const workbook = XLSX.read(data, { type: "array" });
+          // SheetJS otherwise decodes UTF-8 CSV labels as legacy text.
+          const options = { type: "array" };
+          if (file.name?.toLowerCase().endsWith(".csv"))
+            options.codepage = 65001;
+          const workbook = XLSX.read(data, options);
           const meta = this.readMeta(workbook);
           const dataSheetName = this.findDataSheetName(workbook);
           if (!dataSheetName) {
@@ -191,7 +201,9 @@ export const Excel = {
         ageCategory: this.getString(row, colIndex.Age),
         comments: this.getString(row, colIndex["Original Procedure"]),
         asa: this.getString(row, colIndex["ASA Physical Status"]),
-        anesthesia: this.getString(row, colIndex["Anesthesia Type"]),
+        anesthesia: normalizeTechnique(
+          this.getString(row, colIndex["Anesthesia Type"]),
+        ),
         airway: airwayStr,
         difficultAirway: difficultAirway,
         procedureCategory: this.getString(row, colIndex["Procedure Category"]),
@@ -237,7 +249,9 @@ export const Excel = {
         continue;
       }
 
-      const procedureName = this.getString(row, colIndex["Procedure Name"]);
+      const procedureName = normalizeTechnique(
+        this.getString(row, colIndex["Procedure Name"]),
+      );
       const primaryBlock = this.getString(row, colIndex["Primary Block"]);
       const procedureNameLower = procedureName.toLowerCase();
       const procedureFields =

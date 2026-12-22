@@ -30,6 +30,21 @@ describe.skipIf(!existsSync(targetPath))(
       );
     });
 
+    it.each(["CSE", "GA; CSE"])(
+      "fills both neuraxial techniques for %s on the ACGME snapshot",
+      (anesthesia) => {
+        const result = fillCase({ anesthesia });
+        expect(result.success).toBe(true);
+        expect(document.getElementById("1256331").checked).toBe(true);
+        expect(document.getElementById("1256332").checked).toBe(true);
+        expect(document.getElementById("156646").checked).toBe(false);
+        expect(document.getElementById("156757").checked).toBe(false);
+        expect(document.getElementById("1256330").checked).toBe(
+          anesthesia === "GA; CSE",
+        );
+      },
+    );
+
     it("fills a representative case on real ACGME DOM snapshot", () => {
       const result = fillCase({
         caseId: "VERIFY-001",

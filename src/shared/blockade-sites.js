@@ -95,7 +95,10 @@ export function isPeripheralBlockAnesthesia(anesthesia) {
 export function isNeuraxialBlockAnesthesia(anesthesia) {
   const normalized = String(anesthesia || "").trim();
   return (
-    normalized === "Spinal" || normalized === "Epidural" || normalized === "CSE"
+    normalized === "Spinal" ||
+    normalized === "Epidural" ||
+    normalized === "CSE" ||
+    normalized === "GA; CSE"
   );
 }
 

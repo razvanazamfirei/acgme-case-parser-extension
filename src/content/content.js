@@ -41,10 +41,29 @@ const ANESTHESIA_MAP = {
   MAC: "156641",
   Spinal: "1256331",
   Epidural: "1256332",
-  CSE: "156646",
   "PNB Continuous": "156647",
   "PNB Single": "156648",
 };
+
+// Keep one case for a combined spinal-epidural and credit both techniques.
+function anesthesiaTechniques(anesthesia) {
+  if (anesthesia === "CSE") return ["Spinal", "Epidural"];
+  if (anesthesia === "GA; CSE") return ["GA", "Spinal", "Epidural"];
+  return [anesthesia];
+}
+
+function cseError(anesthesia) {
+  const techniques = anesthesiaTechniques(anesthesia);
+  if (techniques.length === 1) return null;
+  for (const technique of techniques) {
+    const input = document.getElementById(ANESTHESIA_MAP[technique]);
+    if (!input?.checked || input.matches(":disabled"))
+      return `CSE requires ${technique}. Check the anesthesia selections in ACGME before submitting.`;
+  }
+  if (document.getElementById("156646")?.checked)
+    return "Clear the separate CSE checkbox and verify Spinal and Epidural in ACGME before submitting.";
+  return null;
+}
 
 // Airway device codes (from Python tool output)
 const AIRWAY_MAP = {
@@ -647,12 +666,17 @@ function fillCase(caseData) {
 
   // Set Anesthesia Type
   if (caseData.anesthesia) {
-    const code = ANESTHESIA_MAP[caseData.anesthesia];
-    if (code) {
-      console.log("Checking Anesthesia:", caseData.anesthesia, "-> code", code);
-      if (checkProcedure(code)) {
-        result.filled.push("anesthesia");
-      }
+    const techniques = anesthesiaTechniques(caseData.anesthesia);
+    const selected = techniques.map((technique) => {
+      const code = ANESTHESIA_MAP[technique];
+      return code && checkProcedure(code);
+    });
+    const error = cseError(caseData.anesthesia);
+    if (error) {
+      result.success = false;
+      result.errors.push(error);
+    } else if (selected.every(Boolean)) {
+      result.filled.push("anesthesia");
     }
   }
 
@@ -898,7 +922,9 @@ function getVisibleErrors() {
   return [...new Set(errors)];
 }
 
-async function submitCase() {
+async function submitCase(anesthesia) {
+  const error = cseError(anesthesia);
+  if (error) return { success: false, errors: [error] };
   // Primary selector matches the actual ACGME submit button id; fallbacks
   // are kept in case the page structure changes.
   const submitBtn =
@@ -967,7 +993,7 @@ function handleMessage(message, _sender, sendResponse) {
   }
 
   if (message.action === "submitCase") {
-    submitCase()
+    submitCase(message.anesthesia)
       .then((result) => sendResponse(result))
       .catch((error) => {
         console.error("Error submitting case:", error);

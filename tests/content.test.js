@@ -980,6 +980,60 @@ describe("fillCase", () => {
     expect(result.warnings).toHaveLength(0);
   });
 
+  it.each([
+    ["CSE", false, true, true],
+    ["GA; CSE", true, true, true],
+    ["Spinal", false, true, false],
+    ["Epidural", false, false, true],
+    ["GA", true, false, false],
+  ])(
+    "selects the individual anesthesia techniques for %s",
+    (anesthesia, ga, spinal, epidural) => {
+      fillCase({ ...baseCase, anesthesia: "CSE" });
+      document.getElementById("156646").checked = true;
+      const result = fillCase({ ...baseCase, anesthesia });
+      expect(result.success).toBe(true);
+      expect(result.filled).toContain("anesthesia");
+      expect(checked("1256330")).toBe(ga);
+      expect(checked("1256331")).toBe(spinal);
+      expect(checked("1256332")).toBe(epidural);
+      expect(checked("156646")).toBe(false);
+    },
+  );
+
+  it("blocks a partial CSE fill even with warnings turned off", () => {
+    document.getElementById("1256332").remove();
+    const result = fillCase({
+      ...baseCase,
+      anesthesia: "CSE",
+      showWarnings: false,
+    });
+    expect(result.success).toBe(false);
+    expect(result.filled).not.toContain("anesthesia");
+    expect(result.errors[0]).toContain("Epidural");
+  });
+
+  it("rechecks both CSE components just before submission", async () => {
+    fillCase({ ...baseCase, anesthesia: "CSE" });
+    document.getElementById("1256331").checked = false;
+    const click = vi.spyOn(document.getElementById("submitButton"), "click");
+    const result = await submitCase("CSE");
+    expect(result.success).toBe(false);
+    expect(result.errors[0]).toContain("Spinal");
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("refuses a second combined label or a missing GA component before saving", async () => {
+    fillCase({ ...baseCase, anesthesia: "GA; CSE" });
+    const click = vi.spyOn(document.getElementById("submitButton"), "click");
+    document.getElementById("156646").checked = true;
+    expect((await submitCase("GA; CSE")).success).toBe(false);
+    document.getElementById("156646").checked = false;
+    document.getElementById("1256330").checked = false;
+    expect((await submitCase("GA; CSE")).success).toBe(false);
+    expect(click).not.toHaveBeenCalled();
+  });
+
   it("handles unknown anesthesia type gracefully", () => {
     const result = fillCase({ ...baseCase, anesthesia: "UNKNOWN_TYPE" });
     expect(result.success).toBe(true);

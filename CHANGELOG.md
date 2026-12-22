@@ -1,5 +1,11 @@
 # Chrome Extension Changelog
 
+## Unreleased
+
+- Combined spinal-epidural cases select Spinal and Epidural together. Cases
+  imported as `GA; CSE` also retain GA. The extension checks these selections
+  before submitting a case.
+
 ## 1.5.3 - 2026-12-22
 
 - Rolled back to the 1.5.1 toolbar popup and Beast Mode after reports of batch submission and window issues in 1.5.2.

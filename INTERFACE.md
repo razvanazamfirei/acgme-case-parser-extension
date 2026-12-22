@@ -139,7 +139,9 @@ Behavior:
 
 `Anesthesia Type`:
 
-- `GA`, `MAC`, `Spinal`, `Epidural`, `CSE`, `PNB Continuous`, `PNB Single`
+- `GA`, `MAC`, `Spinal`, `Epidural`, `CSE`, `GA; CSE`, `PNB Continuous`, `PNB Single`
+- `CSE` selects Spinal and Epidural together. `GA; CSE` also selects GA.
+  The dedicated CSE checkbox stays clear. Both combinations use one entry.
 
 Multi-value fields:
 
@@ -242,7 +244,7 @@ Error envelope:
 Request:
 
 ```json
-{ "action": "submitCase" }
+{ "action": "submitCase", "anesthesia": "CSE" }
 ```
 
 Response:
