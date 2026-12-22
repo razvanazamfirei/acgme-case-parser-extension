@@ -122,13 +122,13 @@ describe("Navigation", () => {
       expect(select.options[0].textContent).toContain("CASE-001");
     });
 
-    it("keeps the current case alongside unfinished cases in the filtered dropdown", () => {
+    it("filters to only pending when filterPending is checked", () => {
       document.getElementById("filterPending").checked = true;
       State.setCaseStatus(0, "submitted");
       Navigation.update();
       const select = document.getElementById("caseJump");
-      // Both pending cases and the current submitted case remain visible.
-      expect(select.options.length).toBe(3);
+      // Only 2 pending cases visible
+      expect(select.options.length).toBe(2);
     });
 
     it("marks the current case option as selected", () => {

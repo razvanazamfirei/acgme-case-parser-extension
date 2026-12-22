@@ -3,7 +3,7 @@
 This document defines the application interface between:
 
 - upstream case-parser exports (spreadsheet input),
-- case window runtime model,
+- popup runtime model,
 - content-script form-filling API.
 
 ## Contract Version
@@ -146,7 +146,7 @@ Multi-value fields:
 - `Airway Management`, `Specialized Vascular Access`, and
   `Specialized Monitoring Techniques` use `;`-delimited values.
 
-## Case window Runtime Model
+## Popup Runtime Model
 
 Each spreadsheet row is normalized to a case object regardless of input format:
 
@@ -180,16 +180,7 @@ Format-specific notes:
 Dates are formatted as `M/D/YYYY`. Excel serial numbers are converted using UTC
 to avoid timezone-dependent off-by-one errors.
 
-## Case window <-> Content Script Message API
-
-### `getPageState`
-
-Request: `{ "action": "getPageState" }`
-
-Response: `{ "success": true, "ready": true }`
-
-Read-only check for enabled case-ID, date, attending, and submit controls. The
-case window polls while a page is loading, before sending a single fill request.
+## Popup <-> Content Script Message API
 
 ### `fillCase`
 
@@ -251,56 +242,20 @@ Error envelope:
 Request:
 
 ```json
-{ "action": "submitCase", "data": { "caseId": "...", "date": "M/D/YYYY" } }
+{ "action": "submitCase" }
 ```
 
-Response for a click whose save is not yet confirmed:
+Response:
 
 ```json
-{
-  "success": false,
-  "attempted": true,
-  "uncertain": true,
-  "errors": []
-}
+{ "success": true }
 ```
 
 or
 
 ```json
-{ "success": false, "attempted": false, "errors": ["..."] }
+{ "success": false, "errors": ["..."] }
 ```
-
-`attempted: false` is returned only when submission was refused before clicking.
-Errors observed after a click retain uncertainty, since they may be stale.
-Both filling and submitting require a `CaseEntry/New` or `CaseEntry/Insert` page
-whose form posts to the same-origin `CaseEntry/Insert` endpoint; an existing-case
-editor is left untouched.
-
-The case window reads `getRecentCases` before submitting and polls it afterward. A
-case is automatically marked submitted only when a new record link appears with the matching
-case ID and date. Navigation, a closed message channel, and the absence of
-validation errors do not confirm a save. An unconfirmed attempt stops bulk
-processing and is persisted as `review` (displayed as Needs review). A recovery
-record in `acgme_caseAttempts` holds the case ID, date, original tab ID, and
-baseline record keys. This record is saved before sending `submitCase`.
-Rechecking reads recent cases without clicking Submit; users may also explicitly
-mark the case saved or return it to pending after checking ACGME. Confirmed saves
-clear their recovery record. Fill-only records use `kind: "manual"` and keep the
-case pending until the user records the manual save. Their instructions identify
-the case to check rather than asserting that it still occupies the ACGME form.
-A failed refill clears the earlier manual-fill action for that case.
-
-### `getRecentCases`
-
-Request: `{ "action": "getRecentCases" }`
-
-Response: `{ "success": true, "cases": [{ "caseId": "...", "date": "...", "key": "..." }] }`
-
-The content script reads ACGME's Last 5 Cases endpoint. `key` identifies the
-server record using its case-log links, excluding display timestamps. Missing
-verification controls, record links, authentication, or an unexpected response
-produce `{ "success": false, "errors": ["..."] }`.
 
 ### `getAttendingOptions`
 

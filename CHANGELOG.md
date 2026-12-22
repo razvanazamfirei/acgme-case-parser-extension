@@ -1,5 +1,10 @@
 # Chrome Extension Changelog
 
+## 1.5.3 - 2026-12-22
+
+- Rolled back to the 1.5.1 toolbar popup and Beast Mode after reports of batch submission and window issues in 1.5.2.
+- Cases marked Review in 1.5.2 stay out of Beast Mode. Check those cases in ACGME before retrying them.
+
 ## 1.5.1 - 2026-09-24
 
 ### Fixed
