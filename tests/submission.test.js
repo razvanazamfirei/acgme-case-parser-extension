@@ -24,6 +24,7 @@ describe("server-backed submission evidence", () => {
     const rows = await getRecentCases();
     expect(rows).toEqual({
       confirmable: true,
+      residentId: 42,
       cases: [
         {
           caseId: "CASE-1",
@@ -37,6 +38,20 @@ describe("server-backed submission evidence", () => {
       patientIdDisplayName: "Case ID",
     });
     expect(fetch.mock.calls[0][1].credentials).toBe("same-origin");
+  });
+
+  it("identifies the resident requested even if the selection changes during the read", async () => {
+    const residents = document.getElementById("Residents");
+    residents.insertAdjacentHTML(
+      "beforeend",
+      '<option value="43">Other resident</option>',
+    );
+    residents.value = "42";
+    fetch.mockImplementation(async () => {
+      residents.value = "43";
+      return { ok: true, text: async () => "" };
+    });
+    expect((await getRecentCases()).residentId).toBe(42);
   });
 
   it("rejects rows without stable record links", async () => {
@@ -61,7 +76,11 @@ describe("server-backed submission evidence", () => {
       ok: true,
       text: async () => '<tr><td colspan="4">No cases</td></tr>',
     });
-    expect(await getRecentCases()).toEqual({ confirmable: true, cases: [] });
+    expect(await getRecentCases()).toEqual({
+      confirmable: true,
+      residentId: 42,
+      cases: [],
+    });
   });
 
   it("keeps the same identity when only the displayed creation time changes", async () => {

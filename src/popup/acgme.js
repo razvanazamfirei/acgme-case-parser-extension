@@ -41,6 +41,8 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const normalizedDate = (value) => String(value).replace(/\b0+(\d)/g, "$1");
 
 async function confirmSubmission(attempt, cancelled) {
+  if (!Number.isSafeInteger(attempt.residentId) || attempt.residentId <= 0)
+    return false;
   const previousKeys = new Set(attempt.baseline.map((entry) => entry.key));
   const deadline = Date.now() + 15000;
   do {
@@ -48,7 +50,11 @@ async function confirmSubmission(attempt, cancelled) {
     const response = await sendMessage(attempt.tabId, {
       action: "getRecentCases",
     });
-    if (response.confirmable === false) return false;
+    if (
+      response.success &&
+      (!response.confirmable || response.residentId !== attempt.residentId)
+    )
+      return false;
     if (
       response.success &&
       Array.isArray(response.cases) &&
@@ -219,7 +225,13 @@ export const ACGMEForm = {
             result.errors = [
               "Recent cases include more than one resident, so this save cannot be confirmed automatically. Submit it in ACGME, then choose Mark submitted.",
             ];
-          } else if (!baseline.success || !Array.isArray(baseline.cases)) {
+          } else if (
+            !baseline.success ||
+            !baseline.confirmable ||
+            !Number.isSafeInteger(baseline.residentId) ||
+            baseline.residentId <= 0 ||
+            !Array.isArray(baseline.cases)
+          ) {
             result.errors = [
               "The form is filled. Open ACGME to submit it, then choose Mark submitted here.",
             ];
@@ -229,6 +241,7 @@ export const ACGMEForm = {
             const attempt = {
               kind: "submission",
               tabId: tab.id,
+              residentId: baseline.residentId,
               caseId: caseData.caseId,
               date: caseData.date,
               baseline: baseline.cases.map(({ key }) => ({ key })),
@@ -252,7 +265,7 @@ export const ACGMEForm = {
             submissionAttempted = true;
             const submitted = await sendMessage(tab.id, {
               action: "submitCase",
-              data: caseData,
+              data: { ...caseData, residentId: attempt.residentId },
             });
             if (submitted.attempted === false) {
               if (ownsCase()) {

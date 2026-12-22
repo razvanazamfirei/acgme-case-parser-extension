@@ -52,6 +52,37 @@ beforeEach(() => {
   vi.stubGlobal("XLSX", xlsx);
 });
 
+it("preserves only exact zero padding in offset sheets and keeps full numeric IDs", async () => {
+  const workbook = xlsx.utils.book_new();
+  const rows = [123, 456, 123456789012, 0].map((id) => [
+    id,
+    "9/1/2026",
+    "Test Attending",
+    "d",
+    "Procedure",
+    "2",
+    "Other (procedure cat)",
+    "PA catheter",
+  ]);
+  const sheet = xlsx.utils.aoa_to_sheet([headers, ...rows], { origin: "C3" });
+  sheet["!ref"] = "C3:L7";
+  sheet.C4.z = "00000";
+  sheet.C6.z = "0.00E+00";
+  sheet.C7.z = "00000";
+  xlsx.utils.book_append_sheet(workbook, sheet, "CaseLog");
+  const file = new File(
+    [new Uint8Array(xlsx.write(workbook, { type: "array", bookType: "xlsx" }))],
+    "offset.xlsx",
+  );
+  const { cases } = await Excel.parseFile(file);
+  expect(cases.map((entry) => entry.caseId)).toEqual([
+    "00123",
+    "456",
+    "123456789012",
+    "00000",
+  ]);
+});
+
 it("honors the workbook date system for numeric dates", async () => {
   const workbook = xlsx.utils.book_new();
   workbook.Workbook = { WBProps: { date1904: true } };

@@ -17,12 +17,11 @@ export function openCaseWindow(tab) {
     if (existing) {
       await chrome.windows.update(existing.windowId, { focused: true });
       if (
-        existing.tabId != null &&
         tab?.id != null &&
         tab.url?.startsWith(`https://${ACGME_URL_PATTERN}/`)
       ) {
         try {
-          await chrome.tabs.sendMessage(existing.tabId, {
+          await chrome.runtime.sendMessage({
             action: "bindTarget",
             tabId: tab.id,
           });

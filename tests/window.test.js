@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { openCaseWindow } from "../src/background.js";
+import "../src/popup/app.js";
+import { State } from "../src/popup/state.js";
 import { Target } from "../src/popup/target.js";
+import { UI } from "../src/popup/ui.js";
 
+const receive = chrome.runtime.onMessage.addListener.mock.calls[0][0];
 const acgmeTab = {
   id: 42,
   windowId: 5,
@@ -10,7 +14,13 @@ const acgmeTab = {
 
 describe("case window", () => {
   beforeEach(() => {
+    vi.restoreAllMocks();
     vi.clearAllMocks();
+    State.reset();
+    vi.spyOn(UI, "showStatus").mockImplementation(() => {});
+    chrome.runtime.sendMessage.mockImplementation(async (message) =>
+      receive(message),
+    );
     Target.tabId = null;
     chrome.runtime.getContexts.mockResolvedValue([]);
     chrome.windows.create.mockResolvedValue({ id: 7 });
@@ -37,13 +47,38 @@ describe("case window", () => {
         tabId: 3,
       },
     ]);
+    Target.tabId = 11;
     await openCaseWindow(acgmeTab);
-    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(3, {
+    expect(Target.tabId).toBe(42);
+    expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
       action: "bindTarget",
       tabId: 42,
     });
     expect(chrome.windows.create).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    "asks before moving loaded cases to another tab (accepted %s)",
+    async (accepted) => {
+      chrome.runtime.getContexts.mockResolvedValue([
+        {
+          documentUrl: "chrome-extension://test/src/popup/index.html?tab=11",
+          windowId: 7,
+        },
+      ]);
+      history.replaceState({}, "", "/?tab=11");
+      State.setCases([{ caseId: "CASE-1" }]);
+      const cases = State.cases;
+      const confirm = vi.spyOn(UI, "confirm").mockResolvedValue(accepted);
+      await openCaseWindow({ ...acgmeTab, id: 11 });
+      expect(confirm).not.toHaveBeenCalled();
+      await openCaseWindow(acgmeTab);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(Target.boundTabId).toBe(accepted ? 42 : 11);
+      expect(State.cases).toBe(cases);
+    },
+  );
 
   it("focuses the existing case window without replacing its connection or session", async () => {
     chrome.runtime.getContexts.mockResolvedValue([
@@ -52,7 +87,8 @@ describe("case window", () => {
         windowId: 7,
       },
     ]);
-    await openCaseWindow(acgmeTab);
+    await openCaseWindow({ id: 11, url: "https://example.org" });
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
     expect(chrome.windows.update).toHaveBeenCalledWith(7, { focused: true });
     expect(chrome.windows.create).not.toHaveBeenCalled();
   });

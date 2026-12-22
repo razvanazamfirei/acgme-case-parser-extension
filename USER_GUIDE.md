@@ -116,14 +116,15 @@ bun run build
 ![Case Review](assets/screenshots/03-review.png)
 
 Click the Attending field to see matching names from the connected ACGME form.
-Check the supervising physician before making a correction. Duplicate names
-require review in ACGME. The generic faculty placeholder cannot be submitted
-automatically.
+If the case attending has no match, the extension can use a matching named
+default and proceed with automatic submission. Check the selected attending
+before submitting. Duplicate names require review in ACGME. The generic faculty
+placeholder blocks automatic submission.
 
 If the anesthesia type is blank, check the record before selecting a technique.
 You can use `Fill only` for manual review. Automatic submission pauses until
-you choose a technique. Standalone arterial lines and PA catheters only need
-the applicable vascular access selection in place of a technique.
+you choose a technique. For standalone arterial lines and PA catheters, select
+the catheter under vascular access. Ultrasound guidance alone is insufficient.
 
 ![Action Status](assets/screenshots/04-actions.png)
 
@@ -136,7 +137,9 @@ Needs review cases are excluded.
 - The toolbar icon opens a separate case window. Switching tabs or clicking the
   ACGME page keeps the batch running. Closing the case window stops the batch.
 - The window stays connected to the ACGME tab it opened from. `View ACGME`
-  returns to that tab, and clicking the extension icon brings back the same window.
+  returns to that tab. To reconnect while idle, click the extension icon in
+  another ACGME tab. With cases loaded, confirm `Switch tab` and verify the
+  resident before submitting.
 - Progress remains visible; use `Stop` or `Stop batch` to finish later.
 - The batch pauses for fields you need to correct. Choose `Continue batch`
   after making changes, or stop and resume later.
@@ -152,8 +155,10 @@ status is retained when you reopen the case window and prevents automatic resubm
 An error message remaining on the page does not prove that a save failed.
 Use the `to review` counter to jump to these cases.
 
-- `Check save` looks for the saved case without submitting again. It uses the
-  original ACGME tab and recent-case list; an older save may need manual checking.
+- `Check save` looks for a new matching record in Last 5 Cases on the connected
+  tab without submitting again. Select the same resident as the original attempt.
+  If the resident cannot be verified or the case has left the list, check ACGME
+  manually.
 - Expand `Update status manually` only if you need to resolve the outcome yourself.
   Choose `It was saved` or `Not saved — allow retry` after checking ACGME.
 
@@ -169,8 +174,8 @@ If progress cannot be saved on your device, a persistent message offers
 ### The connected ACGME tab is unavailable
 
 - Open Case Entry in the tab connected to the case window.
-- If that tab was closed, close the case window and click the extension icon
-  from an ACGME Case Entry tab. Your case edits and progress are retained.
+- If that tab was closed, stop any active batch and click the extension icon
+  from an ACGME Case Entry tab. Confirm the switch to keep your edits and progress.
 - Opening another tab during a batch does not change its destination.
 
 ### “Content script not loaded” message

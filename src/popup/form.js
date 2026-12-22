@@ -386,7 +386,16 @@ export const Form = {
       warnings.push("ASA");
     }
     if (currentCase?.isStandaloneLine) {
-      if (!data.vascularAccess) missing.push("Vascular access");
+      const hasCatheter = data.vascularAccess
+        .split(";")
+        .some((value) =>
+          [
+            "Arterial Catheter",
+            "Central Venous Catheter",
+            "PA Catheter",
+          ].includes(value.trim()),
+        );
+      if (!hasCatheter) missing.push("Vascular access");
     } else if (!data.anesthesia && !currentCase?.anesthesia) {
       if (forSubmission) missing.push("Anesthesia Type");
       else warnings.push("Anesthesia Type");

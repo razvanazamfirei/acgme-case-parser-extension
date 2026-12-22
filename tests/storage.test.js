@@ -9,9 +9,7 @@ describe("Storage", () => {
     vi.resetAllMocks();
     Storage.settingsReady = true;
     Storage.clearing = false;
-    Storage.generation = 0;
     Storage.chain = Promise.resolve();
-    Storage.pendingWrites.clear();
   });
 
   // -------------------------------------------------------------------------
@@ -89,6 +87,24 @@ describe("Storage", () => {
     it("returns failure when progress cannot be saved", async () => {
       chrome.storage.local.set.mockRejectedValue(new Error("write error"));
       await expect(Storage.saveState()).resolves.toBe(false);
+    });
+
+    it("persists a pre-submit snapshot even when another save is queued immediately", async () => {
+      State.setCases([{ caseId: "A" }]);
+      const first = Storage.saveState();
+      State.setCaseStatus(0, "review");
+      State.caseAttempts[0] = { residentId: 42, baseline: [] };
+      const beforeClick = Storage.saveState();
+      const later = Storage.saveState();
+      expect(await Promise.all([first, beforeClick, later])).toEqual([
+        true,
+        true,
+        true,
+      ]);
+      expect(
+        chrome.storage.local.set.mock.calls[1][0][STORAGE_KEYS.caseAttempts][0]
+          .residentId,
+      ).toBe(42);
     });
 
     it("keeps the newer snapshot when an older write finishes last", async () => {
@@ -188,10 +204,18 @@ describe("Storage", () => {
 
     it("reports failure instead of pretending the session was cleared", async () => {
       State.setCases([{ caseId: "KEEP" }]);
+      const first = Storage.saveState();
       State.setCaseStatus(0, "review");
+      const latest = Storage.saveState();
       const cases = State.cases;
       chrome.storage.local.remove.mockRejectedValue(new Error("remove error"));
       await expect(Storage.clearState()).rejects.toThrow("remove error");
+      expect(await Promise.all([first, latest])).toEqual([true, true]);
+      expect(
+        chrome.storage.local.set.mock.calls.at(-1)[0][
+          STORAGE_KEYS.caseStatuses
+        ][0],
+      ).toBe("review");
       expect(State.cases).toBe(cases);
       expect(State.getCaseStatus(0)).toBe("review");
       chrome.storage.local.set.mockResolvedValue(undefined);

@@ -12,11 +12,14 @@ export const Target = {
     this.tabId = tabId;
   },
 
+  get boundTabId() {
+    if (this.tabId != null) return this.tabId;
+    const parameter = new URLSearchParams(location.search).get("tab");
+    return parameter && /^\d+$/.test(parameter) ? Number(parameter) : null;
+  },
+
   async get() {
-    if (this.tabId == null) {
-      const parameter = new URLSearchParams(location.search).get("tab");
-      if (parameter && /^\d+$/.test(parameter)) this.tabId = Number(parameter);
-    }
+    this.tabId = this.boundTabId;
     if (this.tabId != null) {
       let tab;
       try {

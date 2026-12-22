@@ -145,7 +145,8 @@ export const UI = {
       message.textContent = needsReview
         ? "Save not confirmed. Check whether ACGME saved this case before trying again."
         : `Check case ${attempt?.caseId} (${attempt?.date}) in ACGME. Mark it submitted only after saving that case.`;
-    const canRecheck = needsReview && Boolean(attempt?.baseline);
+    const canRecheck =
+      needsReview && Boolean(attempt?.baseline && attempt.residentId);
     this.get(DOM.recheckBtn)?.classList.toggle("hidden", !canRecheck);
     this.get(DOM.openAcgmeBtn)?.classList.toggle(
       "hidden",
@@ -174,10 +175,12 @@ export const UI = {
     this.get(DOM.statusSection).classList.add("hidden");
   },
 
-  confirm(message) {
+  confirm(message, label = "OK") {
     return new Promise((resolve) => {
       const dialog = this.get(DOM.confirmDialog);
+      if (dialog.open) return resolve(false);
       const okBtn = this.get(DOM.confirmDialogOk);
+      okBtn.textContent = label;
       const cancelBtn = this.get(DOM.confirmDialogCancel);
       this.get(DOM.confirmDialogMessage).textContent = message;
 

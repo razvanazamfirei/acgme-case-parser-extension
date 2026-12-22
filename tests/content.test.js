@@ -39,6 +39,7 @@ function buildFormDOM() {
   history.replaceState({}, "", "/ads/CaseLogs/CaseEntry/New");
   document.body.innerHTML = `
     <form method="post" action="/ads/CaseLogs/CaseEntry/Insert">
+    <select id="Residents"><option value="42">Resident</option></select>
     <div id="case-id-container">
       <label class="form-label">Case ID Label
         <div><!-- label wrapper --></div>
@@ -1338,10 +1339,18 @@ describe("fillCase", () => {
 // submitCase
 // ---------------------------------------------------------------------------
 
+const expectedCase = { residentId: 42, caseId: "CASE-1", date: "1/1/2026" };
+
+function buildFilledForm() {
+  buildFormDOM();
+  document.getElementById("caseIdInput").value = expectedCase.caseId;
+  document.getElementById("dateInput").value = expectedCase.date;
+}
+
 describe("submitCase", () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    buildFormDOM();
+    buildFilledForm();
   });
 
   afterEach(() => {
@@ -1351,7 +1360,7 @@ describe("submitCase", () => {
   it("reports an unconfirmed attempt after clicking without validation errors", async () => {
     const btn = document.getElementById("submitButton");
     const clickSpy = vi.spyOn(btn, "click");
-    const promise = submitCase();
+    const promise = submitCase(expectedCase);
     await vi.runAllTimersAsync();
     const result = await promise;
     expect(clickSpy).toHaveBeenCalled();
@@ -1363,16 +1372,27 @@ describe("submitCase", () => {
     const button = document.getElementById("submitButton");
     button.disabled = true;
     const click = vi.spyOn(button, "click");
-    expect((await submitCase()).success).toBe(false);
+    expect((await submitCase(expectedCase)).success).toBe(false);
     expect(click).not.toHaveBeenCalled();
   });
 
   it("does not submit the placeholder even when configured as the default attending", async () => {
     const click = vi.spyOn(document.getElementById("submitButton"), "click");
     document.getElementById("Attendings").value = "102";
-    expect(await submitCase()).toMatchObject({
+    expect(await submitCase(expectedCase)).toMatchObject({
       success: false,
       attempted: false,
+    });
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("refuses to click if the resident changed after the baseline read", async () => {
+    const click = vi.spyOn(document.getElementById("submitButton"), "click");
+    document.getElementById("Residents").innerHTML =
+      '<option value="43">Other resident</option>';
+    expect(await submitCase(expectedCase)).toMatchObject({
+      attempted: false,
+      errors: [expect.stringContaining("selected resident")],
     });
     expect(click).not.toHaveBeenCalled();
   });
@@ -1380,14 +1400,14 @@ describe("submitCase", () => {
   it("rejects a form that changed after filling", async () => {
     const click = vi.spyOn(document.getElementById("submitButton"), "click");
     expect(
-      (await submitCase({ caseId: "OTHER", date: "1/1/2026" })).success,
+      (await submitCase({ ...expectedCase, caseId: "OTHER" })).success,
     ).toBe(false);
     expect(click).not.toHaveBeenCalled();
   });
 
   it("returns error when no submit button found", async () => {
     document.getElementById("submitButton").remove();
-    const result = await submitCase();
+    const result = await submitCase(expectedCase);
     expect(result.success).toBe(false);
     expect(result.errors[0]).toContain("Submit button not found");
   });
@@ -1401,7 +1421,7 @@ describe("submitCase", () => {
     err.textContent = "Date is required";
     Object.defineProperty(err, "offsetParent", { value: document.body });
 
-    const promise = submitCase();
+    const promise = submitCase(expectedCase);
     await vi.runAllTimersAsync();
     const result = await promise;
     expect(result).toEqual({
@@ -1416,7 +1436,7 @@ describe("submitCase", () => {
     document.getElementById("submitButton").removeAttribute("id");
     const btn = document.querySelector('button[type="submit"]');
     const clickSpy = vi.spyOn(btn, "click");
-    const result = await submitCase();
+    const result = await submitCase(expectedCase);
     expect(clickSpy).not.toHaveBeenCalled();
     expect(result.attempted).toBe(false);
   });
@@ -1428,7 +1448,7 @@ describe("submitCase", () => {
 
 describe("chrome.runtime.onMessage listener", () => {
   beforeEach(() => {
-    buildFormDOM();
+    buildFilledForm();
   });
 
   it("is the handler content.js registered with chrome.runtime", () => {
@@ -1481,7 +1501,11 @@ describe("chrome.runtime.onMessage listener", () => {
   it("handles submitCase action asynchronously", async () => {
     vi.useFakeTimers();
     const sendResponse = vi.fn();
-    handleMessage({ action: "submitCase" }, {}, sendResponse);
+    handleMessage(
+      { action: "submitCase", data: expectedCase },
+      {},
+      sendResponse,
+    );
     await vi.runAllTimersAsync();
     expect(sendResponse).toHaveBeenCalled();
     vi.useRealTimers();
@@ -1514,7 +1538,11 @@ describe("chrome.runtime.onMessage listener", () => {
       throw new Error("click failed");
     };
     const sendResponse = vi.fn();
-    handleMessage({ action: "submitCase" }, {}, sendResponse);
+    handleMessage(
+      { action: "submitCase", data: expectedCase },
+      {},
+      sendResponse,
+    );
     await vi.runAllTimersAsync();
     expect(sendResponse).toHaveBeenCalledWith(
       expect.objectContaining({ success: false }),

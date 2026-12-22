@@ -10,7 +10,7 @@ import {
   resolveNeuraxialBlockadeSiteSelections,
   resolvePeripheralBlockadeSiteSelections,
 } from "../shared/blockade-sites.js";
-import { getRecentCases } from "./submission.js";
+import { getRecentCases, selectedResidentIds } from "./submission.js";
 
 // Patient age category mapping
 const AGE_MAP = {
@@ -1061,6 +1061,16 @@ function isBlankNewCase() {
 async function submitCase(expectedCase) {
   if (!isNewCaseForm())
     return { success: false, attempted: false, errors: [NEW_CASE_REQUIRED] };
+  const residents = selectedResidentIds();
+  if (residents.length !== 1 || residents[0] !== expectedCase?.residentId) {
+    return {
+      success: false,
+      attempted: false,
+      errors: [
+        "The selected resident changed. Check the resident in ACGME and fill the case again.",
+      ],
+    };
+  }
   const attendings = document.getElementById("Attendings");
   const selected = attendings?.options[attendings.selectedIndex];
   if (selected && normalizeAttending(selected.text) === "faculty faculty") {
@@ -1071,7 +1081,6 @@ async function submitCase(expectedCase) {
     };
   }
   if (
-    expectedCase &&
     ["caseId", "date"].some((field) => {
       const inputId = getFieldId(field);
       return !sameInputValue(
@@ -1198,13 +1207,7 @@ function handleMessage(message, _sender, sendResponse) {
 
   if (message.action === "getRecentCases") {
     getRecentCases()
-      .then((result) =>
-        sendResponse({
-          success: true,
-          cases: result.cases,
-          confirmable: result.confirmable,
-        }),
-      )
+      .then((result) => sendResponse({ success: true, ...result }))
       .catch((error) =>
         sendResponse({ success: false, errors: [error.message] }),
       );

@@ -33,31 +33,21 @@ const FileUpload = {
     }
     const requestId = ++this.requestId;
 
-    const fileNameEl = UI.get(DOM.fileName);
-    const previousName = fileNameEl.textContent;
-    const previousTitle = fileNameEl.title;
-    const hadFile = fileNameEl.classList.contains("has-file");
-    const restoreFileName = () => {
-      fileNameEl.textContent = previousName;
-      fileNameEl.title = previousTitle;
-      fileNameEl.classList.toggle("has-file", hadFile);
-    };
-    fileNameEl.textContent = file.name;
-    fileNameEl.title = file.name;
-    fileNameEl.classList.add("has-file");
-
     try {
       const result = await Excel.parseFile(file);
       if (requestId !== this.requestId) return;
       const { cases, mappingResult } = result;
 
       if (cases.length === 0) {
-        restoreFileName();
         UI.showStatus("No valid cases found in file", "error");
         return;
       }
 
       State.setCases(cases);
+      const fileNameEl = UI.get(DOM.fileName);
+      fileNameEl.textContent = file.name;
+      fileNameEl.title = file.name;
+      fileNameEl.classList.add("has-file");
       Navigation.showCaseView();
       Form.populate(State.getCurrentCase());
       Navigation.update();
@@ -74,7 +64,6 @@ const FileUpload = {
       );
     } catch (error) {
       if (requestId !== this.requestId) return;
-      restoreFileName();
       UI.showStatus(`Error parsing file: ${error.message}`, "error");
       console.error(error);
     }
@@ -412,6 +401,7 @@ const Session = {
     if (
       !(await UI.confirm(
         "Clear all loaded cases and progress? This cannot be undone.",
+        "Clear",
       ))
     ) {
       return;
@@ -891,15 +881,31 @@ function initializeAppOnLoad(mode = import.meta.env.MODE, doc = document) {
   }
 }
 
-function handleExtensionMessage(message) {
+async function handleExtensionMessage(message) {
   if (message?.action !== "bindTarget" || !Number.isInteger(message.tabId))
     return;
-  if (ACGMEForm.busy || BeastMode.isActive) return;
+  if (
+    ACGMEForm.busy ||
+    BeastMode.isActive ||
+    Target.boundTabId === message.tabId
+  )
+    return;
+  const cases = State.cases;
+  if (cases.length) {
+    const move = await UI.confirm(
+      "Move the loaded cases to the ACGME tab you just clicked? Check the resident on that tab before submitting.",
+      "Switch tab",
+    );
+    if (!move || cases !== State.cases || ACGMEForm.busy || BeastMode.isActive)
+      return;
+  }
   Target.bind(message.tabId);
   UI.showStatus("Connected to the ACGME tab you just opened.", "info");
 }
 
-chrome.runtime.onMessage.addListener(handleExtensionMessage);
+chrome.runtime.onMessage.addListener((message) => {
+  void handleExtensionMessage(message);
+});
 
 if (import.meta.env.MODE === "test") {
   globalThis.__APP_TEST_API__ = {

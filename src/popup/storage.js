@@ -7,10 +7,8 @@ import { State } from "./state.js";
 import { UI } from "./ui.js";
 
 export const Storage = {
-  pendingWrites: new Set(),
   clearing: false,
   settingsReady: true,
-  generation: 0,
   chain: Promise.resolve(),
 
   async loadState() {
@@ -43,7 +41,6 @@ export const Storage = {
 
   async saveState() {
     if (this.clearing) return false;
-    const generation = ++this.generation;
     const snapshot = {
       [STORAGE_KEYS.cases]: structuredClone(State.cases),
       [STORAGE_KEYS.currentIndex]: State.currentIndex,
@@ -51,7 +48,6 @@ export const Storage = {
       [STORAGE_KEYS.caseAttempts]: structuredClone(State.caseAttempts),
     };
     const run = this.chain.then(async () => {
-      if (this.clearing || generation !== this.generation) return false;
       try {
         await chrome.storage.local.set(snapshot);
         UI.setStorageError(false);
@@ -66,12 +62,7 @@ export const Storage = {
       () => {},
       () => {},
     );
-    this.pendingWrites.add(run);
-    try {
-      return await run;
-    } finally {
-      this.pendingWrites.delete(run);
-    }
+    return run;
   },
 
   // Drain earlier writes and reject new ones until removal completes. Keep the
@@ -80,10 +71,8 @@ export const Storage = {
     if (this.clearing)
       throw new Error("Session clearing is already in progress");
     this.clearing = true;
-    this.generation += 1;
     try {
       await this.chain;
-      await Promise.allSettled([...this.pendingWrites]);
       await chrome.storage.local.remove([
         STORAGE_KEYS.cases,
         STORAGE_KEYS.currentIndex,

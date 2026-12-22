@@ -21,6 +21,7 @@ global.chrome = {
   action: { onClicked: { addListener: vi.fn() } },
   windows: { create: vi.fn(), update: vi.fn() },
   runtime: {
+    sendMessage: vi.fn(),
     getContexts: vi.fn(),
     getURL: vi.fn((path) => `chrome-extension://test/${path}`),
     onMessage: { addListener: vi.fn() },

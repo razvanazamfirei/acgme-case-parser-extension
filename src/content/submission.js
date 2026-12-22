@@ -16,10 +16,10 @@ const RECORD_TAGS = new Set([
 
 function residentId(option) {
   const value = Number(option.value);
-  return Number.isInteger(value) && value > 0 ? value : null;
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-function selectedResidents() {
+export function selectedResidentIds() {
   const options = [...document.querySelectorAll("#Residents option")];
   const idsOf = (selectedOnly) =>
     options.flatMap((option) => {
@@ -28,8 +28,7 @@ function selectedResidents() {
       return id == null ? [] : [id];
     });
   const selected = idsOf(true);
-  const ids = selected.length > 0 ? selected : idsOf(false);
-  return { ids, confirmable: ids.length === 1 };
+  return selected.length > 0 ? selected : idsOf(false);
 }
 
 function recordLink(href) {
@@ -88,13 +87,13 @@ function parseRecentRows(html) {
 
 export async function getRecentCases() {
   const endpoint = document.getElementById("UrlGetLastFive")?.value;
-  const residents = selectedResidents();
-  if (residents.ids.length === 0) {
+  const residents = selectedResidentIds();
+  if (residents.length === 0) {
     throw new Error("The ACGME recent-case list is unavailable.");
   }
   // A program-wide list can show another resident's matching case. Do not
   // treat that as proof this case was saved.
-  if (!residents.confirmable) return { cases: [], confirmable: false };
+  if (residents.length !== 1) return { cases: [], confirmable: false };
 
   const url = new URL(endpoint || "", location.href);
   if (
@@ -110,7 +109,7 @@ export async function getRecentCases() {
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      residentProgramDetailId: residents.ids,
+      residentProgramDetailId: residents,
       patientIdDisplayName:
         document.getElementById("PatientIdDisplayName")?.value || "Case ID",
     }),
@@ -119,5 +118,9 @@ export async function getRecentCases() {
   if (!response.ok || response.redirected) {
     throw new Error("Could not read the ACGME recent-case list.");
   }
-  return { cases: parseRecentRows(await response.text()), confirmable: true };
+  return {
+    residentId: residents[0],
+    cases: parseRecentRows(await response.text()),
+    confirmable: true,
+  };
 }

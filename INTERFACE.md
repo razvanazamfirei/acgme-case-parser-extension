@@ -195,8 +195,13 @@ Format-specific notes:
   `vascularAccess` are derived from `Procedure Name`; `comments` combines
   `Original Procedure` and `Primary Block`; `difficultAirway` is always `""`.
   The popup sets `isStandaloneLine` for arterial lines and PA catheters. These
-  require a vascular selection. Other cases need an anesthesia type for automatic
+  require an arterial, central venous, or PA catheter selection. Ultrasound
+  guidance alone is insufficient. Other cases need an anesthesia type for automatic
   submission. Fill only allows manual review of a blank technique.
+
+Numeric case IDs use the underlying digits. The importer retains displayed
+leading zeros only when removing the padding yields the same digits. It uses
+the worksheet range origin to locate the formatted cell.
 
 Dates are formatted as `M/D/YYYY`. Excel serial numbers use UTC. Calendar
 strings (`M/D/YYYY`, `M/D/YY`, `YYYY-MM-DD`, and a date followed by a time) are
@@ -283,7 +288,10 @@ Error envelope:
 Request:
 
 ```json
-{ "action": "submitCase", "data": { "caseId": "...", "date": "M/D/YYYY" } }
+{
+  "action": "submitCase",
+  "data": { "caseId": "...", "date": "M/D/YYYY", "residentId": 42 }
+}
 ```
 
 Response for a click whose save is not yet confirmed:
@@ -309,16 +317,18 @@ Both filling and submitting require a `CaseEntry/New` or `CaseEntry/Insert` page
 whose form posts to the same-origin `CaseEntry/Insert` endpoint; an existing-case
 editor is left untouched.
 
-The case window reads `getRecentCases` before submitting and polls it afterward. A
-case is automatically marked submitted only when a new record link appears with the matching
-case ID and date. Navigation, a closed message channel, and the absence of
+The case window reads `getRecentCases` before submitting and polls it afterward.
+The content script checks that the resident still matches the baseline before
+clicking Save. Automatic confirmation requires a new record link with the same
+resident ID, case ID and date. Navigation, a closed message channel, and the absence of
 validation errors do not confirm a save. An unconfirmed attempt pauses bulk
 processing and is persisted as `review` (displayed as Needs review). Continuing
 the batch leaves that case in review and processes the other pending cases. A recovery
-record in `acgme_caseAttempts` holds the case ID, date, original tab ID, and
-baseline record keys. This record is saved before sending `submitCase`.
-Rechecking reads recent cases without clicking Submit; users may also explicitly
-mark the case saved or return it to pending after checking ACGME. Confirmed saves
+record in `acgme_caseAttempts` holds the case ID, date, resident ID, original tab ID,
+and baseline record keys. This record is saved before sending `submitCase`.
+Rechecking reads recent cases on the currently connected tab without clicking
+Submit. A different or missing resident ID leaves the attempt in review.
+Users can mark the case saved or return it to pending after checking ACGME. Confirmed saves
 clear their recovery record. Fill-only records use `kind: "manual"` and keep the
 case pending until the user records the manual save. Their instructions identify
 the case to check rather than asserting that it still occupies the ACGME form.
@@ -328,7 +338,7 @@ A failed refill clears the earlier manual-fill action for that case.
 
 Request: `{ "action": "getRecentCases" }`
 
-Response: `{ "success": true, "confirmable": true, "cases": [{ "caseId": "...", "date": "...", "key": "..." }] }`
+Response: `{ "success": true, "confirmable": true, "residentId": 42, "cases": [{ "caseId": "...", "date": "...", "key": "..." }] }`
 
 The content script reads ACGME's Last 5 Cases endpoint for the selected resident.
 When no resident is selected and the list contains exactly one resident, that

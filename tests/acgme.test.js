@@ -253,6 +253,8 @@ describe("ACGMEForm", () => {
 
     function transport({
       baseline = [],
+      baselineResident = 42,
+      recentResident = baselineResident,
       recent = [savedCase],
       submit = { success: false, uncertain: true },
       onSubmit = () => {},
@@ -267,8 +269,15 @@ describe("ACGMEForm", () => {
             success: true,
             result: { success: true, warnings, errors: [] },
           });
-        if (message.action === "getRecentCases")
-          callback({ success: true, cases: reads++ === 0 ? baseline : recent });
+        if (message.action === "getRecentCases") {
+          const before = reads++ === 0;
+          callback({
+            success: true,
+            confirmable: true,
+            residentId: before ? baselineResident : recentResident,
+            cases: before ? baseline : recent,
+          });
+        }
         if (message.action === "submitCase") {
           onSubmit();
           callback(submit);
@@ -313,6 +322,22 @@ describe("ACGMEForm", () => {
       },
     );
 
+    it("does not confirm a matching case for another resident", async () => {
+      transport({ recentResident: 43 });
+      const result = await finish(ACGMEForm.fill(true));
+      expect(result).toMatchObject({ submitted: false, uncertain: true });
+      expect(State.getCaseStatus(0)).toBe("review");
+      expect(State.caseAttempts[0].residentId).toBe(42);
+      expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+        42,
+        {
+          action: "submitCase",
+          data: expect.objectContaining({ residentId: 42 }),
+        },
+        expect.any(Function),
+      );
+    });
+
     it("does not mistake an existing row for a new save", async () => {
       transport({ baseline: [savedCase] });
       const result = await finish(ACGMEForm.fill(true));
@@ -329,16 +354,19 @@ describe("ACGMEForm", () => {
       expect(result.submitted).toBe(false);
     });
 
-    it("does not submit without a valid baseline", async () => {
-      transport({ baseline: null });
-      const result = await finish(ACGMEForm.fill(true));
-      expect(result.submitted).toBe(false);
-      expect(
-        chrome.tabs.sendMessage.mock.calls.some(
-          ([, message]) => message.action === "submitCase",
-        ),
-      ).toBe(false);
-    });
+    it.each([{ baseline: null }, { baselineResident: null }])(
+      "does not submit without a valid resident baseline (%o)",
+      async (options) => {
+        transport(options);
+        const result = await finish(ACGMEForm.fill(true));
+        expect(result.submitted).toBe(false);
+        expect(
+          chrome.tabs.sendMessage.mock.calls.some(
+            ([, message]) => message.action === "submitCase",
+          ),
+        ).toBe(false);
+      },
+    );
 
     it("allows retry only when the content script explicitly refused to click", async () => {
       transport({
@@ -539,6 +567,7 @@ describe("ACGMEForm", () => {
       State.setCaseStatus(0, "review");
       State.caseAttempts[0] = {
         baseline: [],
+        residentId: 42,
         caseId: "CASE-001",
         date: "1/15/2024",
       };

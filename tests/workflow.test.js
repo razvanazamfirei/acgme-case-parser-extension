@@ -141,8 +141,15 @@ describe("popup case editing workflow", () => {
         warnings: [],
       });
       expect(Form.validate().warnings).toEqual([]);
-      document.querySelector('input[name="vascular"]:checked').checked = false;
+      const catheter = document.querySelector('input[name="vascular"]:checked');
+      catheter.checked = false;
       expect(Form.validate().missing).toContain("Vascular access");
+      document.querySelector('input[value="Ultrasound Guided"]').checked = true;
+      expect(Form.validate({ forSubmission: true }).missing).toContain(
+        "Vascular access",
+      );
+      catheter.checked = true;
+      expect(Form.validate({ forSubmission: true }).isValid).toBe(true);
     },
   );
 
@@ -420,9 +427,43 @@ describe("popup case editing workflow", () => {
     expect(document.getElementById("completedActions").open).toBe(false);
   });
 
-  it("leads uncertain saves with Check save and collapses manual recovery on each new case", () => {
+  it("links each help button to its own explanation", () => {
+    const buttons = [...document.querySelectorAll(".info-tooltip")];
+    const ids = buttons.map((button) =>
+      button.getAttribute("aria-describedby"),
+    );
+    expect(new Set(ids).size).toBe(4);
+    for (const button of buttons) {
+      const help = document.getElementById(
+        button.getAttribute("aria-describedby"),
+      );
+      expect(help).toBe(button.querySelector(".tooltip-text"));
+      expect(help.textContent.trim()).not.toBe("");
+    }
+  });
+
+  it("leaves old attempts without a resident available for manual review only", () => {
     State.setCaseStatus(0, "review");
     State.caseAttempts[0] = { kind: "submission", baseline: [] };
+    Navigation.update();
+    expect(
+      document.getElementById("recheckBtn").classList.contains("hidden"),
+    ).toBe(true);
+    expect(
+      document.getElementById("manualRecovery").classList.contains("hidden"),
+    ).toBe(false);
+    expect(
+      document.getElementById("openAcgmeBtn").classList.contains("hidden"),
+    ).toBe(false);
+  });
+
+  it("leads uncertain saves with Check save and collapses manual recovery on each new case", () => {
+    State.setCaseStatus(0, "review");
+    State.caseAttempts[0] = {
+      kind: "submission",
+      residentId: 42,
+      baseline: [],
+    };
     Navigation.update();
     expect(
       document.getElementById("recheckBtn").classList.contains("hidden"),
@@ -508,6 +549,8 @@ describe("popup case editing workflow", () => {
       if (message.action === "getRecentCases")
         callback({
           success: true,
+          confirmable: true,
+          residentId: 42,
           cases:
             attempted && saved
               ? [{ key: "saved-record", caseId: "CASE-A", date: "10/1/2026" }]
@@ -623,6 +666,7 @@ describe("popup case editing workflow", () => {
     });
     await finish(ACGMEForm.fill(true));
     expect(storedBeforeClick.acgme_caseStatuses[0]).toBe("review");
+    expect(storedBeforeClick.acgme_caseAttempts[0].residentId).toBe(42);
     expect(storedBeforeClick.acgme_caseAttempts[0].baseline).toEqual([]);
     Target.tabId = null;
     State.reset();
@@ -640,6 +684,8 @@ describe("popup case editing workflow", () => {
       expect(message.action).toBe("getRecentCases");
       callback({
         success: true,
+        confirmable: true,
+        residentId: 42,
         cases: [{ key: "saved-record", caseId: "CASE-A", date: "10/1/2026" }],
       });
     });
@@ -666,37 +712,49 @@ describe("popup case editing workflow", () => {
     expect(document.getElementById("fillSubmitBtn").disabled).toBe(false);
   });
 
-  it("rechecks a restored attempt in the current connected tab instead of its stale tab", async () => {
-    vi.useFakeTimers();
-    transport();
-    Target.tabId = 42;
-    State.setCaseStatus(0, "review");
-    State.caseAttempts[0] = {
-      kind: "submission",
-      tabId: 7,
-      caseId: "CASE-A",
-      date: "10/01/2026",
-      baseline: [{ key: "old-record" }],
-    };
-    chrome.tabs.sendMessage.mockImplementation((tabId, message, callback) => {
-      expect(message.action).toBe("getRecentCases");
-      callback(
-        tabId === 42
-          ? {
-              success: true,
-              cases: [
-                { key: "new-record", caseId: "CASE-A", date: "10/1/2026" },
-              ],
-            }
-          : { success: false },
-      );
-    });
-    await finish(ACGMEForm.recheck());
-    expect(State.getCaseStatus(0)).toBe("submitted");
-    expect(chrome.tabs.sendMessage.mock.calls.map(([tabId]) => tabId)).toEqual([
-      42,
-    ]);
-  });
+  it.each([
+    [42, "submitted"],
+    [43, "review"],
+  ])(
+    "rechecks a restored attempt in the connected tab and verifies resident %i",
+    async (residentId, status) => {
+      vi.useFakeTimers();
+      transport();
+      Target.tabId = 42;
+      State.setCaseStatus(0, "review");
+      State.caseAttempts[0] = {
+        kind: "submission",
+        tabId: 7,
+        residentId: 42,
+        caseId: "CASE-A",
+        date: "10/01/2026",
+        baseline: [{ key: "old-record" }],
+      };
+      chrome.tabs.sendMessage.mockImplementation((tabId, message, callback) => {
+        expect(message.action).toBe("getRecentCases");
+        callback(
+          tabId === 42
+            ? {
+                success: true,
+                confirmable: true,
+                residentId,
+                cases: [
+                  { key: "new-record", caseId: "CASE-A", date: "10/1/2026" },
+                ],
+              }
+            : { success: false },
+        );
+      });
+      await finish(ACGMEForm.recheck());
+      expect(State.getCaseStatus(0)).toBe(status);
+      if (status === "review")
+        expect(State.caseAttempts[0].residentId).toBe(42);
+      else expect(State.caseAttempts[0]).toBeUndefined();
+      expect(
+        chrome.tabs.sendMessage.mock.calls.map(([tabId]) => tabId),
+      ).toEqual([42]);
+    },
+  );
 
   it("reports an unavailable connected tab without polling a restored tab ID", async () => {
     vi.useFakeTimers();
@@ -706,6 +764,7 @@ describe("popup case editing workflow", () => {
     State.caseAttempts[0] = {
       kind: "submission",
       tabId: 7,
+      residentId: 42,
       caseId: "CASE-A",
       date: "10/01/2026",
       baseline: [],

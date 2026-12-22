@@ -1,10 +1,20 @@
 # Chrome Extension Changelog
 
+## Unreleased
+
+- Automatic submission and Check save now verify the same resident throughout a save attempt. A different resident's matching case cannot confirm the save.
+- Clicking the toolbar icon in another ACGME tab reconnects the case window. With cases loaded, the window asks before switching.
+- Numeric case IDs retain their digits and any exact leading zeros even when the worksheet starts below or to the right of A1.
+- Standalone lines require a catheter selection. Ultrasound guidance alone is insufficient.
+- Overlapping imports keep the last accepted filename. Queued progress updates finish in order, including when clearing the session fails.
+- Help buttons now identify their explanations to screen readers.
+
 ## 1.5.2 - 2026-12-21
 
 ### Fixed
 
-- A save is marked submitted only when Last 5 Cases shows a new record for the selected resident. A shared resident list, an unmatched attending, and `FACULTY, FACULTY` no longer click Save.
+- Automatic confirmation requires a new matching record in Last 5 Cases. Use Mark submitted after verifying a manual save in ACGME.
+- A shared resident list or `FACULTY, FACULTY` blocks automatic submission. If the case attending has no match, a matching named default can be used. Check the selected attending before submitting.
 - Session writes are ordered, so an older snapshot cannot return a reviewed case to pending or restore a cleared session.
 - Imported dates keep their calendar day, unmatched radios do not keep the previous case's choice, and parser aliases for delivery type and ASA 6 reach the popup.
 - The case window preserves pulmonary artery catheters, supraglottic airways, double lumen tubes and electrophysiologic monitoring through form entry.

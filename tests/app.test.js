@@ -222,6 +222,37 @@ describe("App components", () => {
       expect(document.getElementById("fileName").textContent).toBe("new.xlsx");
     });
 
+    it.each(["empty", "failed"])(
+      "keeps the accepted filename when overlapping reads end with a %s import",
+      async (outcome) => {
+        const mappingResult = { missingRequired: [], missingOptional: [] };
+        Excel.parseFile.mockResolvedValueOnce({
+          cases: [{ caseId: "ACTIVE" }],
+          mappingResult,
+        });
+        await FileUpload.handleFile({ name: "active.xlsx" });
+        let finish;
+        Excel.parseFile.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+        );
+        const pending = FileUpload.handleFile({ name: "pending.xlsx" });
+        if (outcome === "empty")
+          Excel.parseFile.mockResolvedValueOnce({ cases: [], mappingResult });
+        else Excel.parseFile.mockRejectedValueOnce(new Error("Bad file"));
+        await FileUpload.handleFile({ name: "replacement.xlsx" });
+        finish({ cases: [{ caseId: "STALE" }], mappingResult });
+        await pending;
+        const name = document.getElementById("fileName");
+        expect(name.textContent).toBe("active.xlsx");
+        expect(name.title).toBe("active.xlsx");
+        expect(name.classList.contains("has-file")).toBe(true);
+        expect(State.cases[0].caseId).toBe("ACTIVE");
+      },
+    );
+
     it("does not restore a pending file read after the user clears the session", async () => {
       let finishRead;
       Excel.parseFile.mockImplementationOnce(

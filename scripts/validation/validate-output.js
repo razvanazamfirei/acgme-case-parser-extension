@@ -165,7 +165,11 @@ function collectReport(rootDir, files) {
         throw new Error("File has no data rows");
       }
 
-      const { cases, mappingResult, formatType } = Excel.parseRows(rows, meta);
+      const { cases, mappingResult, formatType } = Excel.parseRows(
+        rows,
+        meta,
+        workbook.Sheets[dataSheetName],
+      );
       if (cases.length === 0) {
         throw new Error("No valid cases found in file");
       }

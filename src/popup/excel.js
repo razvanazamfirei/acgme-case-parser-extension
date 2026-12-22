@@ -304,18 +304,24 @@ export const Excel = {
   },
 
   caseIdText(row, index, sheet, rowNumber) {
-    if (sheet && index != null) {
-      const cell = sheet[XLSX.utils.encode_cell({ r: rowNumber, c: index })];
-      if (
-        cell &&
-        typeof cell.v === "number" &&
-        typeof cell.w === "string" &&
-        cell.w.trim()
-      ) {
-        return cell.w.trim();
-      }
-    }
-    return this.getString(row, index);
+    const raw = this.getString(row, index);
+    if (!sheet || typeof row[index] !== "number") return raw;
+
+    // SheetJS rows start at the used range, while cell addresses are absolute.
+    const start = sheet["!ref"]
+      ? XLSX.utils.decode_range(sheet["!ref"]).s
+      : { r: 0, c: 0 };
+    const address = XLSX.utils.encode_cell({
+      r: start.r + rowNumber,
+      c: start.c + index,
+    });
+    const display = sheet[address]?.w?.trim();
+    // Only use display formatting when it adds leading zeros without rounding.
+    return display &&
+      /^0\d+$/.test(display) &&
+      display.replace(/^0+(?=\d)/, "") === raw
+      ? display
+      : raw;
   },
 
   mapColumns(headers, expectedCols, requiredCols, optionalCols) {
