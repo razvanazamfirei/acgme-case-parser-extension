@@ -12,11 +12,11 @@ Open settings via the gear icon in the popup header.
 
 - Type: text (`LASTNAME, FIRSTNAME`)
 - Used when case-level attending cannot be matched
-- Final fallback can use `FACULTY, FACULTY` when available
+- Final fallback selects `FACULTY, FACULTY` when available, shows a warning, and does not submit that case
 
 ## Auto-Submit Delay
 
-- Type: range (`0` to `2` seconds)
+- Type: range (`0.5` to `2` seconds)
 - Delay between fill completion and submit click
 
 ## Auto-fill Cardiac Case Extras

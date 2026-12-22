@@ -67,13 +67,15 @@ describe("Excel.formatDate", () => {
     expect(Excel.formatDate(44927)).toBe("1/1/2023");
   });
 
-  it("parses date strings not matching m/d/yyyy format via Date constructor using UTC", () => {
-    // ISO strings are parsed as UTC midnight; UTC getters are used, so result is timezone-stable
+  it("parses ISO calendar dates without using local midnight", () => {
     expect(Excel.formatDate("2024-06-15")).toBe("6/15/2024");
   });
 
-  it("returns raw string for completely invalid date strings", () => {
-    expect(Excel.formatDate("not-a-date")).toBe("not-a-date");
+  it("rejects values that are not calendar dates", () => {
+    expect(Excel.formatDate("not-a-date")).toBe("");
+    expect(Excel.formatDate("1/15/24")).toBe("1/15/2024");
+    expect(Excel.formatDate("1/15/2024 12:00:00 AM")).toBe("1/15/2024");
+    expect(Excel.formatDate("2/31/2024")).toBe("");
   });
 });
 
@@ -289,6 +291,24 @@ describe("Excel.parseCaselogRows", () => {
     expect(c.vascularAccess).toBe("Arterial Catheter");
     expect(c.monitoring).toBe("TEE");
     expect(c.difficultAirway).toBe("");
+  });
+
+  it("keeps formatted leading zeros on a numeric Case ID", () => {
+    const row = makeRow({ "Case ID": 123, "Case Date": "1/15/2024" });
+    const { cases } = Excel.parseCaselogRows([CASELOG_HEADERS, row], false, {
+      A2: { v: 123, w: "00123" },
+    });
+    expect(cases[0].caseId).toBe("00123");
+  });
+
+  it("warns when the same Case ID is imported twice", () => {
+    const row = makeRow({ "Case ID": "CASE-001", "Case Date": "1/15/2024" });
+    const { mappingResult } = Excel.parseCaselogRows([
+      CASELOG_HEADERS,
+      row,
+      row,
+    ]);
+    expect(mappingResult.warnings.join(" ")).toContain("CASE-001");
   });
 
   it("extracts Difficult Airway and strips it from airway string", () => {

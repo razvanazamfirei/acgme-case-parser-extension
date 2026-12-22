@@ -58,7 +58,7 @@ export const Excel = {
             return;
           }
 
-          const result = this.parseRows(rows, meta);
+          const result = this.parseRows(rows, meta, firstSheet);
           resolve(result);
         } catch (err) {
           reject(err);
@@ -130,7 +130,7 @@ export const Excel = {
     return sheetNames.find((name) => !this.isMetadataSheetName(name));
   },
 
-  parseRows(rows, meta = {}) {
+  parseRows(rows, meta = {}, sheet = null) {
     // CSVs and copied worksheets may lose the workbook's format metadata.
     const headers = rows[0].map((h) =>
       String(h || "")
@@ -146,12 +146,12 @@ export const Excel = {
 
     const result =
       formatType === "standalone"
-        ? this.parseStandaloneRows(rows, meta.date1904)
-        : this.parseCaselogRows(rows, meta.date1904);
+        ? this.parseStandaloneRows(rows, meta.date1904, sheet)
+        : this.parseCaselogRows(rows, meta.date1904, sheet);
     return { ...result, formatType };
   },
 
-  parseCaselogRows(rows, date1904 = false) {
+  parseCaselogRows(rows, date1904 = false, sheet = null) {
     const headers = rows[0].map((h) => String(h || "").trim());
     const mappingResult = this.mapColumns(
       headers,
@@ -187,7 +187,7 @@ export const Excel = {
       }
 
       const caseData = {
-        caseId: this.getString(row, colIndex["Case ID"]),
+        caseId: this.caseIdText(row, colIndex["Case ID"], sheet, i),
         date: this.formatDate(row[colIndex["Case Date"]], date1904),
         attending: this.getString(row, colIndex.Supervisor),
         ageCategory: this.getString(row, colIndex.Age),
@@ -212,10 +212,11 @@ export const Excel = {
       }
     }
 
+    this.warnDuplicateCaseIds(cases, mappingResult);
     return { cases, mappingResult };
   },
 
-  parseStandaloneRows(rows, date1904 = false) {
+  parseStandaloneRows(rows, date1904 = false, sheet = null) {
     const headers = rows[0].map((h) => String(h || "").trim());
     const mappingResult = this.mapColumns(
       headers,
@@ -259,12 +260,13 @@ export const Excel = {
       }
 
       const caseData = {
-        caseId: this.getString(row, colIndex["Case ID"]),
+        caseId: this.caseIdText(row, colIndex["Case ID"], sheet, i),
         date: this.formatDate(row[colIndex["Case Date"]], date1904),
         attending: this.getString(row, colIndex.Supervisor),
         ageCategory: this.getString(row, colIndex.Age),
         comments,
         primaryBlock,
+        isStandaloneLine: Boolean(procedureFields.vascularAccess),
         asa: this.getString(row, colIndex["ASA Physical Status"]),
         anesthesia: procedureFields.anesthesia || "",
         airway: procedureFields.airway || "",
@@ -285,7 +287,35 @@ export const Excel = {
       ];
     }
 
+    this.warnDuplicateCaseIds(cases, mappingResult);
     return { cases, mappingResult };
+  },
+
+  warnDuplicateCaseIds(cases, mappingResult) {
+    const seen = new Set();
+    const duplicates = [];
+    for (const item of cases) {
+      if (seen.has(item.caseId)) duplicates.push(item.caseId);
+      else seen.add(item.caseId);
+    }
+    if (duplicates.length === 0) return;
+    const message = `Duplicate Case IDs: ${[...new Set(duplicates)].join(", ")}`;
+    mappingResult.warnings = [...(mappingResult.warnings || []), message];
+  },
+
+  caseIdText(row, index, sheet, rowNumber) {
+    if (sheet && index != null) {
+      const cell = sheet[XLSX.utils.encode_cell({ r: rowNumber, c: index })];
+      if (
+        cell &&
+        typeof cell.v === "number" &&
+        typeof cell.w === "string" &&
+        cell.w.trim()
+      ) {
+        return cell.w.trim();
+      }
+    }
+    return this.getString(row, index);
   },
 
   mapColumns(headers, expectedCols, requiredCols, optionalCols) {
@@ -338,13 +368,24 @@ export const Excel = {
     return String(val).trim();
   },
 
+  calendarDate(month, day, year) {
+    if (month < 1 || month > 12 || day < 1 || year < 1900 || year > 2100) {
+      return "";
+    }
+    const utc = new Date(Date.UTC(year, month - 1, day));
+    if (
+      utc.getUTCFullYear() !== year ||
+      utc.getUTCMonth() !== month - 1 ||
+      utc.getUTCDate() !== day
+    ) {
+      return "";
+    }
+    return `${month}/${day}/${year}`;
+  },
+
   formatDate(val, date1904 = false) {
     if (!val) {
       return "";
-    }
-
-    if (typeof val === "string" && /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(val)) {
-      return val;
     }
 
     if (typeof val === "number") {
@@ -354,11 +395,23 @@ export const Excel = {
       return `${date.getUTCMonth() + 1}/${date.getUTCDate()}/${date.getUTCFullYear()}`;
     }
 
-    const d = new Date(val);
-    if (!Number.isNaN(d.getTime())) {
-      return `${d.getUTCMonth() + 1}/${d.getUTCDate()}/${d.getUTCFullYear()}`;
+    const text = String(val).trim();
+    const monthDayYear = text.match(
+      /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})(?:\s+.*)?$/,
+    );
+    if (monthDayYear) {
+      let year = Number(monthDayYear[3]);
+      if (monthDayYear[3].length === 2) year += year < 70 ? 2000 : 1900;
+      return this.calendarDate(
+        Number(monthDayYear[1]),
+        Number(monthDayYear[2]),
+        year,
+      );
     }
-
-    return String(val);
+    const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/);
+    if (iso) {
+      return this.calendarDate(Number(iso[2]), Number(iso[3]), Number(iso[1]));
+    }
+    return "";
   },
 };

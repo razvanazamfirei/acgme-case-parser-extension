@@ -40,5 +40,15 @@ global.XLSX = {
   read: vi.fn(),
   utils: {
     sheet_to_json: vi.fn(),
+    encode_cell: ({ r, c }) => {
+      let name = "";
+      let column = c + 1;
+      while (column > 0) {
+        const remainder = (column - 1) % 26;
+        name = String.fromCharCode(65 + remainder) + name;
+        column = Math.floor((column - 1) / 26);
+      }
+      return `${name}${r + 1}`;
+    },
   },
 };

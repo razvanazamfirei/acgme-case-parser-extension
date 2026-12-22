@@ -56,6 +56,7 @@ const AIRWAY_MAP = {
   LMA: "1256333", // Alias for backwards compatibility
   Mask: "156650",
   DLT: "1256336",
+  "Double Lumen Tube": "1256336",
 };
 
 // Laryngoscopy codes
@@ -98,6 +99,7 @@ const VASCULAR_MAP = {
 const MONITORING_MAP = {
   TEE: "156707",
   Neuromonitoring: "156708",
+  "Electrophysiologic mon": "156708",
   "CSF Drain": "1256341",
 };
 
@@ -193,16 +195,24 @@ function setSelectValue(selectId, value) {
   return true;
 }
 
+function sameInputValue(inputId, actual, expected) {
+  if (actual === expected) return true;
+  if (inputId !== getFieldId("date")) return false;
+  const normalize = (value) => value?.replace(/\b0+(\d)/g, "$1");
+  return normalize(actual) === normalize(expected);
+}
+
 function setInputValue(inputId, value) {
   const input = document.getElementById(inputId);
   if (!input || input.disabled || input.readOnly) {
     console.warn("Input not found or not editable:", inputId);
     return false;
   }
-  input.value = value;
+  const expected = String(value);
+  input.value = expected;
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.dispatchEvent(new Event("change", { bubbles: true }));
-  return true;
+  return sameInputValue(inputId, input.value, expected);
 }
 
 function checkProcedure(codeId) {
@@ -334,6 +344,10 @@ function fillBlockadeSiteSelections({
 const MIN_FUZZY_SCORE = 0.35;
 const MIN_FUZZY_MARGIN = 0.15;
 
+function normalizeAttending(text) {
+  return text.toLowerCase().replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+}
+
 // Attending lookup with high-confidence matching only
 function findAttendingId(name, returnAllMatches = false) {
   const select = document.getElementById("Attendings");
@@ -341,10 +355,7 @@ function findAttendingId(name, returnAllMatches = false) {
     return returnAllMatches ? [] : null;
   }
 
-  const normalize = (text) =>
-    text.toLowerCase().replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
-
-  const nameNormalized = normalize(name);
+  const nameNormalized = normalizeAttending(name);
   const matches = [];
   let exactMatchCount = 0;
 
@@ -367,7 +378,7 @@ function findAttendingId(name, returnAllMatches = false) {
       continue;
     }
     const optText = opt.text;
-    const optNormalized = normalize(optText);
+    const optNormalized = normalizeAttending(optText);
     const optParts = optNormalized.split(/\s+/).filter(Boolean);
     const optLastName = optParts[0] || "";
     const optFirstName = optParts[1] || "";
@@ -456,9 +467,8 @@ function findAttendingId(name, returnAllMatches = false) {
   const options = Array.from(select.options)
     .filter((opt) => opt.value && opt.value !== "")
     .filter((opt) => {
-      const [candidateLast, candidateFirst, candidateMiddle] = normalize(
-        opt.text,
-      ).split(" ");
+      const [candidateLast, candidateFirst, candidateMiddle] =
+        normalizeAttending(opt.text).split(" ");
       if (candidateLast !== lastName) return true;
       if (
         firstName.length > 1 &&
@@ -475,7 +485,7 @@ function findAttendingId(name, returnAllMatches = false) {
     .map((opt) => ({
       value: opt.value,
       text: opt.text,
-      normalized: normalize(opt.text),
+      normalized: normalizeAttending(opt.text),
     }));
 
   if (options.length === 0) {
@@ -514,8 +524,7 @@ function findAttendingId(name, returnAllMatches = false) {
   return topMatch.obj.value;
 }
 
-// Get available attending options for display
-function getAttendingOptions() {
+function getAttendingOptions(suggestionsOnly = false) {
   const select = document.getElementById("Attendings");
   if (!select) {
     return [];
@@ -527,7 +536,15 @@ function getAttendingOptions() {
       options.push({ value: opt.value, text: opt.text });
     }
   }
-  return options;
+  if (!suggestionsOnly) return options;
+  // The case window stores a name, so it cannot distinguish duplicate names.
+  const unique = new Map();
+  for (const option of options) {
+    const key = normalizeAttending(option.text);
+    if (!key || key === "faculty faculty") continue;
+    unique.set(key, unique.has(key) ? null : option);
+  }
+  return [...unique.values()].filter(Boolean);
 }
 
 const NEW_CASE_REQUIRED =
@@ -623,26 +640,38 @@ function fillCase(caseData) {
 
   // Set Attending with improved lookup
   let attendingSet = false;
+  let attendingAmbiguous = false;
   if (caseData.attending) {
-    const attId = findAttendingId(caseData.attending);
-    if (attId) {
-      if (setSelectValue("Attendings", attId)) {
-        result.filled.push("attending");
-        attendingSet = true;
-      }
-    } else {
-      // Try high-confidence matches only (unique prefix match)
-      const matches = findAttendingId(caseData.attending, true).filter(
-        (m) => m.matchType !== "exact",
+    const matches = findAttendingId(caseData.attending, true);
+    const exact = matches.filter((match) => match.matchType === "exact");
+    if (exact.length > 1) {
+      attendingAmbiguous = true;
+      result.errors.push(
+        `Attending "${caseData.attending}" matches more than one person.`,
       );
-      if (matches.length === 1) {
-        if (setSelectValue("Attendings", matches[0].value)) {
+    } else if (
+      exact.length === 1 &&
+      setSelectValue("Attendings", exact[0].value)
+    ) {
+      result.filled.push("attending");
+      attendingSet = true;
+    } else if (exact.length === 0) {
+      const nonExact = matches.filter((match) => match.matchType !== "exact");
+      if (
+        nonExact.length === 1 &&
+        setSelectValue("Attendings", nonExact[0].value)
+      ) {
+        result.filled.push("attending");
+        if (shouldWarn) {
+          result.warnings.push(
+            `Attending "${caseData.attending}" not found exactly, used "${nonExact[0].text}"`,
+          );
+        }
+        attendingSet = true;
+      } else {
+        const attId = findAttendingId(caseData.attending);
+        if (attId && setSelectValue("Attendings", attId)) {
           result.filled.push("attending");
-          if (shouldWarn) {
-            result.warnings.push(
-              `Attending "${caseData.attending}" not found exactly, used "${matches[0].text}"`,
-            );
-          }
           attendingSet = true;
         }
       }
@@ -650,7 +679,7 @@ function fillCase(caseData) {
   }
 
   // Use default attending if not set
-  if (!attendingSet && caseData.defaultAttending) {
+  if (!attendingSet && !attendingAmbiguous && caseData.defaultAttending) {
     const attId = findAttendingId(caseData.defaultAttending);
     if (attId) {
       if (setSelectValue("Attendings", attId)) {
@@ -665,24 +694,22 @@ function fillCase(caseData) {
     }
   }
 
-  // Fall back to FACULTY, FACULTY if still not set
-  if (!attendingSet) {
+  // FACULTY is visible for review, but it is not the requested attending.
+  if (!attendingSet && !attendingAmbiguous) {
     const facultyId = findAttendingId("FACULTY, FACULTY");
-    if (facultyId) {
-      if (setSelectValue("Attendings", facultyId)) {
-        result.filled.push("attending");
-        if (shouldWarn) {
-          result.warnings.push(
-            `Attending "${caseData.attending || "(none)"}" not found, used FACULTY, FACULTY`,
-          );
-        }
-      }
-    } else {
+    if (facultyId && setSelectValue("Attendings", facultyId)) {
       if (shouldWarn) {
         result.warnings.push(
-          `Could not set attending - no matching option found`,
+          `Attending "${caseData.attending || "(none)"}" not found, used FACULTY, FACULTY`,
         );
       }
+      result.errors.push(
+        `Attending "${caseData.attending || "(none)"}" was not matched. FACULTY, FACULTY was selected and the case was not submitted.`,
+      );
+    } else if (shouldWarn) {
+      result.warnings.push(
+        "Could not set attending - no matching option found",
+      );
     }
   }
 
@@ -848,7 +875,8 @@ function fillCase(caseData) {
       [
         "cardiac:PA",
         VASCULAR_MAP["PA Catheter"],
-        !existingVascular.includes("pa catheter"),
+        !existingVascular.includes("pa catheter") &&
+          !existingVascular.includes("pulmonary artery"),
       ],
     ];
 
@@ -859,14 +887,11 @@ function fillCase(caseData) {
     }
   }
 
-  // Intrathoracic cases: default to DLT when airway data does not already specify it
+  // Intrathoracic cases: default to DLT only when no airway device was imported.
   const isThoracic = procCat === "Intrathoracic non-cardiac";
-  if (isThoracic) {
-    const existingAirway = (caseData.airway || "").toLowerCase();
-    if (!existingAirway.includes("dlt")) {
-      if (checkProcedure(AIRWAY_MAP.DLT)) {
-        result.filled.push("thoracic:DLT");
-      }
+  if (isThoracic && !(caseData.airway || "").trim()) {
+    if (checkProcedure(AIRWAY_MAP.DLT)) {
+      result.filled.push("thoracic:DLT");
     }
   }
 
@@ -1017,31 +1042,44 @@ function getVisibleErrors() {
 }
 
 function getSubmitButton() {
-  return (
-    document.getElementById("submitButton") ||
-    document.getElementById("btnSave") ||
-    document.querySelector('button[type="submit"]') ||
-    document.querySelector('input[type="submit"]') ||
-    document.querySelector(".btn-save") ||
-    document.querySelector('[onclick*="Save"]') ||
-    document.querySelector('[onclick*="save"]')
-  );
+  const button = document.getElementById("submitButton");
+  const form = document.getElementById(getFieldId("caseId"))?.form;
+  if (button?.type !== "submit" || !form || button.form !== form) return null;
+  return button;
+}
+
+function isBlankNewCase() {
+  if (!/^\/ads\/CaseLogs\/CaseEntry\/New\/?$/i.test(location.pathname))
+    return false;
+  const caseId = document.getElementById(getFieldId("caseId"))?.value.trim();
+  const date = (document.getElementById(getFieldId("date"))?.value || "")
+    .replace(/[_\s/]/g, "")
+    .trim();
+  return !caseId && !date;
 }
 
 async function submitCase(expectedCase) {
   if (!isNewCaseForm())
     return { success: false, attempted: false, errors: [NEW_CASE_REQUIRED] };
+  const attendings = document.getElementById("Attendings");
+  const selected = attendings?.options[attendings.selectedIndex];
+  if (selected && normalizeAttending(selected.text) === "faculty faculty") {
+    return {
+      success: false,
+      attempted: false,
+      errors: ["Choose a named attending before automatic submission."],
+    };
+  }
   if (
     expectedCase &&
-    ["caseId", "date"].some((field) =>
-      field === "date"
-        ? document
-            .getElementById(getFieldId(field))
-            ?.value.replace(/\b0+(\d)/g, "$1") !==
-          expectedCase[field]?.replace(/\b0+(\d)/g, "$1")
-        : document.getElementById(getFieldId(field))?.value !==
-          expectedCase[field],
-    )
+    ["caseId", "date"].some((field) => {
+      const inputId = getFieldId(field);
+      return !sameInputValue(
+        inputId,
+        document.getElementById(inputId)?.value,
+        expectedCase[field],
+      );
+    })
   ) {
     return {
       success: false,
@@ -1051,8 +1089,6 @@ async function submitCase(expectedCase) {
       ],
     };
   }
-  // Primary selector matches the actual ACGME submit button id; fallbacks
-  // are kept in case the page structure changes.
   const submitBtn = getSubmitButton();
 
   if (!submitBtn) {
@@ -1134,15 +1170,17 @@ function handleMessage(message, _sender, sendResponse) {
       return field && !field.matches(":disabled");
     });
     const button = getSubmitButton();
+    const pageReady = Boolean(
+      isNewCaseForm() &&
+        ready &&
+        button &&
+        !button.matches(":disabled") &&
+        button.getAttribute("aria-disabled") !== "true",
+    );
     sendResponse({
       success: true,
-      ready: Boolean(
-        isNewCaseForm() &&
-          ready &&
-          button &&
-          !button.matches(":disabled") &&
-          button.getAttribute("aria-disabled") !== "true",
-      ),
+      ready: pageReady,
+      blank: pageReady && isBlankNewCase(),
     });
     return true;
   }
@@ -1160,7 +1198,13 @@ function handleMessage(message, _sender, sendResponse) {
 
   if (message.action === "getRecentCases") {
     getRecentCases()
-      .then((cases) => sendResponse({ success: true, cases }))
+      .then((result) =>
+        sendResponse({
+          success: true,
+          cases: result.cases,
+          confirmable: result.confirmable,
+        }),
+      )
       .catch((error) =>
         sendResponse({ success: false, errors: [error.message] }),
       );
@@ -1183,7 +1227,7 @@ function handleMessage(message, _sender, sendResponse) {
 
   if (message.action === "getAttendingOptions") {
     try {
-      const options = getAttendingOptions();
+      const options = getAttendingOptions(message.suggestionsOnly);
       sendResponse({ success: true, options });
     } catch (error) {
       console.error("Error getting attending options:", error);

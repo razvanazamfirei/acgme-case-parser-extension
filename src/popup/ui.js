@@ -245,8 +245,13 @@ export const UI = {
         parts.push(`Recommended: ${validationResult.warnings.join(", ")}`);
       }
       text.textContent = parts.join(". ");
+      summary.classList.toggle(
+        "validation-error",
+        validationResult.missing.length > 0,
+      );
       summary.classList.remove("hidden");
     } else {
+      summary.classList.remove("validation-error");
       summary.classList.add("hidden");
     }
   },
@@ -294,35 +299,35 @@ export const UI = {
     });
   },
 
-  showMappingStatus(mappingResult) {
+  mappingMessage(mappingResult) {
     const {
       totalMapped,
       totalExpected,
       requiredMapped,
       requiredExpected,
-      missingRequired,
-      missingOptional,
+      missingRequired = [],
+      missingOptional = [],
     } = mappingResult;
 
     if (missingRequired.length === 0 && missingOptional.length === 0) {
-      this.showStatus(
-        `Column mapping: ${requiredMapped}/${requiredExpected} required, ${totalMapped}/${totalExpected} total`,
-        "success",
-      );
-      return;
+      return `Column mapping: ${requiredMapped}/${requiredExpected} required, ${totalMapped}/${totalExpected} total`;
     }
-
     if (missingRequired.length > 0) {
-      this.showStatus(
-        `Missing required columns: ${missingRequired.join(", ")}`,
-        "error",
-      );
-    } else {
-      const optionalList = missingOptional.join(", ");
-      this.showStatus(
-        `Mapped ${requiredMapped}/${requiredExpected} required columns. Optional missing: ${optionalList}`,
-        "info",
-      );
+      return `Missing required columns: ${missingRequired.join(", ")}`;
     }
+    return `Mapped ${requiredMapped}/${requiredExpected} required columns. Optional missing: ${missingOptional.join(", ")}`;
+  },
+
+  showMappingStatus(mappingResult) {
+    const message = this.mappingMessage(mappingResult);
+    const missingRequired = mappingResult.missingRequired || [];
+    const missingOptional = mappingResult.missingOptional || [];
+    const type =
+      missingRequired.length > 0
+        ? "error"
+        : missingOptional.length > 0
+          ? "info"
+          : "success";
+    this.showStatus(message, type);
   },
 };

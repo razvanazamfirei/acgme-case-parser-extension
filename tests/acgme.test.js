@@ -53,6 +53,7 @@ describe("ACGMEForm", () => {
     });
     Storage.saveState.mockResolvedValue(true);
     ACGMEForm.busy = false;
+    ACGMEForm.needsFreshForm = false;
   });
 
   // -------------------------------------------------------------------------
@@ -456,6 +457,57 @@ describe("ACGMEForm", () => {
       expect(State.getCaseStatus(0)).toBe("review");
     });
 
+    it("does not submit when recent cases cover more than one resident", async () => {
+      chrome.tabs.query.mockResolvedValue([{ id: 42, url: ACGME_URL }]);
+      chrome.tabs.sendMessage.mockImplementation((_id, message, callback) => {
+        if (message.action === "getPageState")
+          callback({ ready: true, blank: true });
+        if (message.action === "fillCase")
+          callback({
+            success: true,
+            result: { success: true, warnings: [], errors: [] },
+          });
+        if (message.action === "getRecentCases")
+          callback({ success: true, cases: [], confirmable: false });
+      });
+      const result = await finish(ACGMEForm.fill(true));
+      expect(result.uncertain).toBe(true);
+      expect(result.submitted).toBe(false);
+      expect(
+        chrome.tabs.sendMessage.mock.calls.some(
+          ([, message]) => message.action === "submitCase",
+        ),
+      ).toBe(false);
+      expect(State.getCaseStatus(0)).toBe("review");
+    });
+
+    it("waits for a blank new form after a confirmed save", async () => {
+      transport();
+      await finish(ACGMEForm.fill(true));
+      expect(ACGMEForm.needsFreshForm).toBe(true);
+      chrome.tabs.sendMessage.mockClear();
+      let blank = false;
+      chrome.tabs.sendMessage.mockImplementation((_id, message, callback) => {
+        if (message.action === "getPageState") callback({ ready: true, blank });
+        else
+          callback({
+            success: true,
+            result: { success: true, warnings: [], errors: [] },
+          });
+      });
+      State.setCaseStatus(0, "pending");
+      const next = ACGMEForm.fill(false);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(
+        chrome.tabs.sendMessage.mock.calls.some(
+          ([, message]) => message.action === "fillCase",
+        ),
+      ).toBe(false);
+      blank = true;
+      expect((await finish(next)).success).toBe(true);
+      expect(ACGMEForm.needsFreshForm).toBe(false);
+    });
+
     it("times out an unresponsive content script", async () => {
       chrome.tabs.query.mockResolvedValue([{ id: 42, url: ACGME_URL }]);
       chrome.tabs.sendMessage.mockImplementation(() => {});
@@ -481,6 +533,23 @@ describe("ACGMEForm", () => {
   // -------------------------------------------------------------------------
   // _handleFillResult — error path
   // -------------------------------------------------------------------------
+
+  describe("recheck()", () => {
+    it("shows the closed-tab error", async () => {
+      State.setCaseStatus(0, "review");
+      State.caseAttempts[0] = {
+        baseline: [],
+        caseId: "CASE-001",
+        date: "1/15/2024",
+      };
+      Target.tabId = 42;
+      chrome.tabs.get.mockRejectedValue(new Error("No tab"));
+      await ACGMEForm.recheck();
+      expect(document.getElementById("statusMessage").textContent).toContain(
+        "was closed",
+      );
+    });
+  });
 
   describe("_handleFillResult()", () => {
     it("shows error when result is null", () => {

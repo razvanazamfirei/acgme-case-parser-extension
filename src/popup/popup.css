@@ -27,8 +27,8 @@
 
 .stat.pending,
 .status-badge.pending {
-  background: rgb(190 227 248);
-  color: rgb(43 108 176);
+  background: rgb(254 243 199);
+  color: rgb(146 64 14);
 }
 
 .stat.submitted,
@@ -74,10 +74,16 @@
   align-items: center;
   margin-left: 0.25rem;
   cursor: help;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  line-height: 0;
 }
 
 .info-icon {
-  color: rgb(160 174 192);
+  color: rgb(71 85 105);
   transition: color 0.15s;
 }
 
@@ -132,7 +138,9 @@
   display: none;
 }
 
-.info-tooltip:hover .tooltip-text {
+.info-tooltip:hover .tooltip-text,
+.info-tooltip:focus .tooltip-text,
+.info-tooltip:focus-within .tooltip-text {
   display: block;
   visibility: visible;
   opacity: 1;
@@ -294,6 +302,19 @@ body {
   outline-offset: 2px;
 }
 
+#settingsToggle:focus-visible,
+.text-action:focus-visible,
+.upload-btn:focus-visible,
+.recovery-actions button:focus-visible,
+#prevBtn:focus-visible,
+#nextBtn:focus-visible,
+#prevBtnBottom:focus-visible,
+#nextBtnBottom:focus-visible,
+#showAcgmeBtn:focus-visible {
+  outline: 2px solid rgb(14 165 233);
+  outline-offset: 2px;
+}
+
 .btn-primary {
   background-color: rgb(2 132 199);
   color: rgb(255 255 255);
@@ -401,11 +422,6 @@ body {
   border-color: rgb(14 165 233);
 }
 
-.status-badge.pending {
-  background-color: rgb(254 243 199);
-  color: rgb(146 64 14);
-}
-
 .status-badge.submitted {
   background-color: rgb(209 250 229);
   color: rgb(6 95 70);
@@ -419,10 +435,6 @@ body {
 .stat {
   font-size: 0.875rem;
   font-weight: 500;
-}
-
-.stat.pending {
-  color: rgb(217 119 6);
 }
 
 .stat.submitted {
@@ -572,8 +584,17 @@ dialog::backdrop {
   margin-top: 6px;
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
-  color: #6b7280;
+  font-size: 0.75rem;
+  color: #374151;
+}
+
+#validationSummary.validation-error {
+  background: rgb(254 242 242);
+  border-color: rgb(254 202 202);
+}
+
+#validationSummary.validation-error #validationText {
+  color: rgb(153 27 27);
 }
 .batch-hint button {
   text-decoration: underline;

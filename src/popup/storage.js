@@ -9,6 +9,9 @@ import { UI } from "./ui.js";
 export const Storage = {
   pendingWrites: new Set(),
   clearing: false,
+  settingsReady: true,
+  generation: 0,
+  chain: Promise.resolve(),
 
   async loadState() {
     try {
@@ -40,24 +43,34 @@ export const Storage = {
 
   async saveState() {
     if (this.clearing) return false;
-    let write;
+    const generation = ++this.generation;
+    const snapshot = {
+      [STORAGE_KEYS.cases]: structuredClone(State.cases),
+      [STORAGE_KEYS.currentIndex]: State.currentIndex,
+      [STORAGE_KEYS.caseStatuses]: structuredClone(State.caseStatuses),
+      [STORAGE_KEYS.caseAttempts]: structuredClone(State.caseAttempts),
+    };
+    const run = this.chain.then(async () => {
+      if (this.clearing || generation !== this.generation) return false;
+      try {
+        await chrome.storage.local.set(snapshot);
+        UI.setStorageError(false);
+        return true;
+      } catch (error) {
+        UI.setStorageError(true);
+        console.error("Error saving state:", error);
+        return false;
+      }
+    });
+    this.chain = run.then(
+      () => {},
+      () => {},
+    );
+    this.pendingWrites.add(run);
     try {
-      write = chrome.storage.local.set({
-        [STORAGE_KEYS.cases]: State.cases,
-        [STORAGE_KEYS.currentIndex]: State.currentIndex,
-        [STORAGE_KEYS.caseStatuses]: State.caseStatuses,
-        [STORAGE_KEYS.caseAttempts]: State.caseAttempts,
-      });
-      this.pendingWrites.add(write);
-      await write;
-      UI.setStorageError(false);
-      return true;
-    } catch (error) {
-      UI.setStorageError(true);
-      console.error("Error saving state:", error);
-      return false;
+      return await run;
     } finally {
-      this.pendingWrites.delete(write);
+      this.pendingWrites.delete(run);
     }
   },
 
@@ -67,7 +80,9 @@ export const Storage = {
     if (this.clearing)
       throw new Error("Session clearing is already in progress");
     this.clearing = true;
+    this.generation += 1;
     try {
+      await this.chain;
       await Promise.allSettled([...this.pendingWrites]);
       await chrome.storage.local.remove([
         STORAGE_KEYS.cases,
@@ -93,12 +108,21 @@ export const Storage = {
           ...result[STORAGE_KEYS.settings],
         };
       }
+      this.settingsReady = true;
+      return true;
     } catch (error) {
+      this.settingsReady = false;
       console.error("Error loading settings:", error);
+      return false;
     }
   },
 
   async saveSettings(settings) {
+    if (!this.settingsReady) {
+      throw new Error(
+        "Settings could not be loaded, so they were not overwritten.",
+      );
+    }
     try {
       await chrome.storage.sync.set({ [STORAGE_KEYS.settings]: settings });
       State.settings = settings;

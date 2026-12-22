@@ -31,14 +31,27 @@ export const Settings = {
       State.settings.auto5EPathology !== false;
     UI.get(DOM.settingShowWarnings).checked =
       State.settings.showWarnings !== false;
+    const saveButton = UI.get("saveSettingsBtn");
+    if (saveButton) saveButton.disabled = Storage.settingsReady === false;
   },
 
   async save() {
+    if (
+      UI.get("saveSettingsBtn")?.disabled ||
+      Storage.settingsReady === false
+    ) {
+      UI.showStatus(
+        "Settings could not be loaded, so they were not saved.",
+        "error",
+      );
+      return;
+    }
     try {
       const settings = this.readFromUI();
       await Storage.saveSettings(settings);
       UI.showStatus("Settings saved", "success");
       UI.hideSection(DOM.settingsSection);
+      UI.get("settingsToggle")?.setAttribute("aria-expanded", "false");
     } catch (_error) {
       UI.showStatus("Error saving settings", "error");
     }
@@ -46,5 +59,12 @@ export const Settings = {
 
   toggle() {
     UI.toggleSection(DOM.settingsSection);
+    const open = !UI.get(DOM.settingsSection)?.classList.contains("hidden");
+    UI.get("settingsToggle")?.setAttribute("aria-expanded", String(open));
+    if (open) {
+      UI.get(DOM.settingsSection)
+        ?.querySelector("select, input, button")
+        ?.focus();
+    }
   },
 };

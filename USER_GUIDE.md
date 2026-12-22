@@ -1,6 +1,6 @@
 # ACGME Case Submitter User Guide
 
-Version: `1.5.1`
+Version: `1.5.2`
 
 ## 1. What this extension does
 
@@ -115,7 +115,15 @@ bun run build
 
 ![Case Review](assets/screenshots/03-review.png)
 
-Validation and status messages appear in the case window.
+Click the Attending field to see matching names from the connected ACGME form.
+Check the supervising physician before making a correction. Duplicate names
+require review in ACGME. The generic faculty placeholder cannot be submitted
+automatically.
+
+If the anesthesia type is blank, check the record before selecting a technique.
+You can use `Fill only` for manual review. Automatic submission pauses until
+you choose a technique. Standalone arterial lines and PA catheters only need
+the applicable vascular access selection in place of a technique.
 
 ![Action Status](assets/screenshots/04-actions.png)
 

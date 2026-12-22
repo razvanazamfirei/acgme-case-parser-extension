@@ -128,14 +128,28 @@ Behavior:
 - `Intracerebral (endovascular)`
 - `Intracerebral Vascular (open)`
 - `Intracerebral Nonvascular (open)`
-- `Cesarean Delivery`
-- `Vaginal Delivery`
+- `Cesarean Delivery` (parser alias `Cesarean del`)
+- `Vaginal Delivery` (parser alias `Vaginal del`)
 - `Intrathoracic non-cardiac`
 - `Other (procedure cat)`
 
 `ASA Physical Status`:
 
 - `1`, `2`, `3`, `4`, `5`, `6`, `1E`, `2E`, `3E`, `4E`, `5E`
+
+The popup and content script accept these aliases.
+
+| Parser value                | Case window value     |
+| --------------------------- | --------------------- |
+| `Oral ETT`                  | `ETT`                 |
+| `LMA`                       | `Supraglottic Airway` |
+| `Double Lumen Tube`         | `DLT`                 |
+| `Pulmonary Artery Catheter` | `PA Catheter`         |
+| `Electrophysiologic mon`    | `Neuromonitoring`     |
+
+The electrophysiologic monitoring checkbox corresponds to ACGME code `156708`.
+`Invasive neuro mon` has no matching checkbox in the reference form and
+requires review.
 
 `Anesthesia Type`:
 
@@ -163,7 +177,11 @@ Each spreadsheet row is normalized to a case object regardless of input format:
   "difficultAirway": "...",
   "procedureCategory": "...",
   "vascularAccess": "...",
-  "monitoring": "..."
+  "monitoring": "...",
+  "neuraxialBlockadeSite": "",
+  "peripheralNerveBlockadeSite": "",
+  "primaryBlock": "",
+  "lifeThreateningPathology": ""
 }
 ```
 
@@ -176,9 +194,14 @@ Format-specific notes:
   otherwise; `monitoring` is always `""`; `anesthesia`, `airway`, and
   `vascularAccess` are derived from `Procedure Name`; `comments` combines
   `Original Procedure` and `Primary Block`; `difficultAirway` is always `""`.
+  The popup sets `isStandaloneLine` for arterial lines and PA catheters. These
+  require a vascular selection. Other cases need an anesthesia type for automatic
+  submission. Fill only allows manual review of a blank technique.
 
-Dates are formatted as `M/D/YYYY`. Excel serial numbers are converted using UTC
-to avoid timezone-dependent off-by-one errors.
+Dates are formatted as `M/D/YYYY`. Excel serial numbers use UTC. Calendar
+strings (`M/D/YYYY`, `M/D/YY`, `YYYY-MM-DD`, and a date followed by a time) are
+read as calendar dates. A value that is not one of those forms is left blank
+so validation blocks it.
 
 ## Case window <-> Content Script Message API
 
@@ -186,10 +209,16 @@ to avoid timezone-dependent off-by-one errors.
 
 Request: `{ "action": "getPageState" }`
 
-Response: `{ "success": true, "ready": true }`
+Response: `{ "success": true, "ready": true, "blank": true }`
 
-Read-only check for enabled case-ID, date, attending, and submit controls. The
-case window polls while a page is loading, before sending a single fill request.
+`blank` is true only on an empty `/ads/CaseLogs/CaseEntry/New` form. After a
+confirmed save, the next fill waits for `blank` so it cannot reuse the previous
+document. An existing-case editor returns
+`{ "success": false, "ready": false, "blocked": true, "errors": ["..."] }`.
+
+Read-only check for enabled case-ID, date, attending, and the Insert form's
+`#submitButton`. The case window polls while a page is loading, before sending
+a single fill request. Readiness polls use a short timeout.
 
 ### `fillCase`
 
@@ -211,6 +240,9 @@ Request:
     "monitoring": "...",
     "difficultAirway": "",
     "lifeThreateningPathology": "",
+    "neuraxialBlockadeSite": "",
+    "peripheralNerveBlockadeSite": "",
+    "primaryBlock": "",
     "comments": "...",
     "institution": "CHOP",
     "defaultAttending": "",
@@ -280,8 +312,9 @@ editor is left untouched.
 The case window reads `getRecentCases` before submitting and polls it afterward. A
 case is automatically marked submitted only when a new record link appears with the matching
 case ID and date. Navigation, a closed message channel, and the absence of
-validation errors do not confirm a save. An unconfirmed attempt stops bulk
-processing and is persisted as `review` (displayed as Needs review). A recovery
+validation errors do not confirm a save. An unconfirmed attempt pauses bulk
+processing and is persisted as `review` (displayed as Needs review). Continuing
+the batch leaves that case in review and processes the other pending cases. A recovery
 record in `acgme_caseAttempts` holds the case ID, date, original tab ID, and
 baseline record keys. This record is saved before sending `submitCase`.
 Rechecking reads recent cases without clicking Submit; users may also explicitly
@@ -295,12 +328,15 @@ A failed refill clears the earlier manual-fill action for that case.
 
 Request: `{ "action": "getRecentCases" }`
 
-Response: `{ "success": true, "cases": [{ "caseId": "...", "date": "...", "key": "..." }] }`
+Response: `{ "success": true, "confirmable": true, "cases": [{ "caseId": "...", "date": "...", "key": "..." }] }`
 
-The content script reads ACGME's Last 5 Cases endpoint. `key` identifies the
-server record using its case-log links, excluding display timestamps. Missing
-verification controls, record links, authentication, or an unexpected response
-produce `{ "success": false, "errors": ["..."] }`.
+The content script reads ACGME's Last 5 Cases endpoint for the selected resident.
+When no resident is selected and the list contains exactly one resident, that
+resident is used. `confirmable` is false when more than one resident would be
+included; the case window then does not click Save or mark the case submitted.
+`key` is the same-origin `/ads/CaseLogs/` path of the record link, excluding
+display timestamps. Missing verification controls, record links, authentication,
+or an unexpected response produce `{ "success": false, "errors": ["..."] }`.
 
 ### `getAttendingOptions`
 
@@ -313,8 +349,12 @@ Request:
 Response:
 
 ```json
-{ "success": true, "options": ["..."] }
+{ "success": true, "options": [{ "value": "...", "text": "..." }] }
 ```
+
+With `suggestionsOnly: true` the response omits duplicate names and the
+`FACULTY, FACULTY` placeholder. The case window requests these suggestions
+from the connected form when the Attending field receives focus.
 
 ## Parser Compatibility
 

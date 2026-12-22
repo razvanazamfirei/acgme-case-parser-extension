@@ -34,6 +34,14 @@ const FileUpload = {
     const requestId = ++this.requestId;
 
     const fileNameEl = UI.get(DOM.fileName);
+    const previousName = fileNameEl.textContent;
+    const previousTitle = fileNameEl.title;
+    const hadFile = fileNameEl.classList.contains("has-file");
+    const restoreFileName = () => {
+      fileNameEl.textContent = previousName;
+      fileNameEl.title = previousTitle;
+      fileNameEl.classList.toggle("has-file", hadFile);
+    };
     fileNameEl.textContent = file.name;
     fileNameEl.title = file.name;
     fileNameEl.classList.add("has-file");
@@ -44,6 +52,7 @@ const FileUpload = {
       const { cases, mappingResult } = result;
 
       if (cases.length === 0) {
+        restoreFileName();
         UI.showStatus("No valid cases found in file", "error");
         return;
       }
@@ -54,18 +63,18 @@ const FileUpload = {
       Navigation.update();
       Storage.saveState();
 
-      // Show mapping status
-      UI.showMappingStatus(mappingResult);
-
       const parseWarnings = mappingResult.warnings || [];
       const warningMsg =
         parseWarnings.length > 0 ? ` Warning: ${parseWarnings.join("; ")}` : "";
       UI.showStatus(
-        `Loaded ${cases.length} cases${warningMsg}`,
-        parseWarnings.length > 0 ? "info" : "success",
+        `Loaded ${cases.length} cases. ${UI.mappingMessage(mappingResult)}${warningMsg}`,
+        parseWarnings.length > 0 || mappingResult.missingOptional?.length
+          ? "info"
+          : "success",
       );
     } catch (error) {
       if (requestId !== this.requestId) return;
+      restoreFileName();
       UI.showStatus(`Error parsing file: ${error.message}`, "error");
       console.error(error);
     }
@@ -281,7 +290,7 @@ const BeastMode = {
       if (State.currentIndex !== i) Navigation.goToCase(i);
 
       // Validate - pause if validation fails
-      const validation = Form.validate();
+      const validation = Form.validate({ forSubmission: true });
       if (!validation.isValid) {
         UI.showValidation(validation);
         this.pause(
@@ -297,7 +306,7 @@ const BeastMode = {
 
         if (State.currentIndex !== i) Navigation.goToCase(i);
         // Re-validate after user fixes
-        const revalidation = Form.validate();
+        const revalidation = Form.validate({ forSubmission: true });
         if (!revalidation.isValid) {
           // Still invalid, pause again
           offset--; // Retry this case
@@ -313,12 +322,24 @@ const BeastMode = {
         UI.showStatus(`Processing case ${i + 1}/${totalCases}...`, "info");
 
         const result = await ACGMEForm.fill(true, { signal });
-        if (result?.uncertain) {
+        if (result?.uncertain && (stopped() || result?.cancelled)) {
           showSummary(
-            `Batch stopped at case ${i + 1}. ${result.errors.join("; ")}`,
+            result.errors?.join("; ") ||
+              "Save not confirmed. This case needs review.",
             "warning",
           );
           return;
+        }
+        if (result?.uncertain) {
+          this.pause(
+            `Case ${i + 1} needs review. ${result.errors?.join("; ") || "Save not confirmed."} Continue batch to process the other pending cases.`,
+          );
+          await this.waitForResume();
+          if (stopped()) {
+            announceStop();
+            return;
+          }
+          continue;
         }
         if (result?.success && result?.submitted) {
           processed++;
@@ -659,7 +680,7 @@ const EventHandlers = {
     });
 
     addListener(DOM.fillSubmitBtn, "click", async () => {
-      const validation = Form.validate();
+      const validation = Form.validate({ forSubmission: true });
 
       UI.showValidation(validation);
       if (!validation.isValid) {
@@ -780,6 +801,10 @@ const EventHandlers = {
       UI.showValidation(validation);
     });
 
+    addListener(DOM.attending, "focus", () =>
+      ACGMEForm.refreshAttendingOptions(),
+    );
+
     // Real-time validation for other required fields
     const requiredFields = [
       DOM.attending,
@@ -823,7 +848,12 @@ const App = {
   async init() {
     try {
       Metadata.setVersion();
-      await Storage.loadSettings();
+      if ((await Storage.loadSettings()) === false) {
+        UI.showStatus(
+          "Settings could not be loaded. Save stays disabled so stored settings are not overwritten.",
+          "error",
+        );
+      }
       Settings.applyToUI();
       await Session.restore();
       Form.syncBlockadeSiteVisibility();
@@ -861,6 +891,16 @@ function initializeAppOnLoad(mode = import.meta.env.MODE, doc = document) {
   }
 }
 
+function handleExtensionMessage(message) {
+  if (message?.action !== "bindTarget" || !Number.isInteger(message.tabId))
+    return;
+  if (ACGMEForm.busy || BeastMode.isActive) return;
+  Target.bind(message.tabId);
+  UI.showStatus("Connected to the ACGME tab you just opened.", "info");
+}
+
+chrome.runtime.onMessage.addListener(handleExtensionMessage);
+
 if (import.meta.env.MODE === "test") {
   globalThis.__APP_TEST_API__ = {
     FileUpload,
@@ -869,6 +909,7 @@ if (import.meta.env.MODE === "test") {
     Metadata,
     EventHandlers,
     App,
+    handleExtensionMessage,
     initializeAppOnLoad,
     resetAppInitializationForTests: () => {
       appInitialized = false;

@@ -68,6 +68,7 @@ const {
   FileUpload,
   Metadata,
   Session,
+  handleExtensionMessage,
   initializeAppOnLoad,
   resetAppInitializationForTests,
 } = appTestApi;
@@ -256,6 +257,9 @@ describe("App components", () => {
       expect(document.getElementById("statusMessage").textContent).toContain(
         "Error parsing file",
       );
+      expect(document.getElementById("fileName").textContent).toBe(
+        "No file chosen",
+      );
     });
 
     it("shows error when no cases parsed", async () => {
@@ -273,6 +277,9 @@ describe("App components", () => {
       await FileUpload.handleFile({ name: "empty.xlsx" });
       expect(document.getElementById("statusMessage").textContent).toContain(
         "No valid cases",
+      );
+      expect(document.getElementById("fileName").textContent).toBe(
+        "No file chosen",
       );
     });
 
@@ -293,6 +300,39 @@ describe("App components", () => {
       expect(document.getElementById("statusMessage").textContent).toContain(
         "Loaded 1 cases",
       );
+      expect(document.getElementById("statusMessage").textContent).toContain(
+        "Column mapping",
+      );
+    });
+
+    it("keeps missing optional columns visible after load", async () => {
+      Excel.parseFile.mockResolvedValue({
+        cases: [{ caseId: "C1" }],
+        mappingResult: {
+          totalMapped: 2,
+          totalExpected: 3,
+          requiredMapped: 2,
+          requiredExpected: 2,
+          missingRequired: [],
+          missingOptional: ["Airway Management"],
+        },
+      });
+      await FileUpload.handleFile({ name: "cases.xlsx" });
+      expect(document.getElementById("statusMessage").textContent).toContain(
+        "Airway Management",
+      );
+    });
+
+    it("ignores a new ACGME tab while a fill is running", async () => {
+      const { Target } = await import("../src/popup/target.js");
+      Target.tabId = 11;
+      ACGMEForm.busy = true;
+      handleExtensionMessage({ action: "bindTarget", tabId: 42 });
+      expect(Target.tabId).toBe(11);
+      ACGMEForm.busy = false;
+      handleExtensionMessage({ action: "bindTarget", tabId: 42 });
+      expect(Target.tabId).toBe(42);
+      Target.tabId = null;
     });
 
     it("includes parse warnings in load message", async () => {
@@ -737,21 +777,35 @@ describe("App components", () => {
       await running;
     });
 
-    it("stops bulk processing without retrying an unconfirmed save", async () => {
+    it("pauses on an unconfirmed save and continues with later pending cases", async () => {
       vi.useFakeTimers();
+      State.setCases([{ caseId: "C1" }, { caseId: "C2" }]);
       Form.validate.mockReturnValue({ isValid: true });
-      ACGMEForm.fill.mockResolvedValue({
-        success: true,
-        submitted: false,
-        uncertain: true,
-        errors: ["Check ACGME before retrying"],
+      Navigation.goToCase.mockImplementation((index) => {
+        State.currentIndex = index;
+      });
+      ACGMEForm.fill.mockImplementation(async () => {
+        if (State.currentIndex === 0) {
+          State.setCaseStatus(0, "review");
+          return {
+            success: true,
+            submitted: false,
+            uncertain: true,
+            errors: ["Save not confirmed"],
+          };
+        }
+        State.setCaseStatus(State.currentIndex, "submitted");
+        return { success: true, submitted: true };
       });
       const running = BeastMode.start();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(BeastMode.isPaused).toBe(true);
+      BeastMode.resume();
       await vi.runAllTimersAsync();
       await running;
-      expect(ACGMEForm.fill).toHaveBeenCalledTimes(1);
-      expect(BeastMode.isActive).toBe(false);
-      expect(BeastMode.isPaused).toBe(false);
+      expect(ACGMEForm.fill).toHaveBeenCalledTimes(2);
+      expect(State.getCaseStatus(0)).toBe("review");
+      expect(State.getCaseStatus(1)).toBe("submitted");
       vi.useRealTimers();
     });
 

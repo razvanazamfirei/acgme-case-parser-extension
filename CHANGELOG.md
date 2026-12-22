@@ -1,5 +1,17 @@
 # Chrome Extension Changelog
 
+## 1.5.2 - 2026-12-21
+
+### Fixed
+
+- A save is marked submitted only when Last 5 Cases shows a new record for the selected resident. A shared resident list, an unmatched attending, and `FACULTY, FACULTY` no longer click Save.
+- Session writes are ordered, so an older snapshot cannot return a reviewed case to pending or restore a cleared session.
+- Imported dates keep their calendar day, unmatched radios do not keep the previous case's choice, and parser aliases for delivery type and ASA 6 reach the popup.
+- The case window preserves pulmonary artery catheters, supraglottic airways, double lumen tubes and electrophysiologic monitoring through form entry.
+- A spinal level listed alongside a peripheral block no longer adds a second peripheral site under Other.
+- The Attending field suggests unique names from the connected ACGME tab. Automatic submission stops if the configured default selects the generic faculty placeholder.
+- Standalone arterial lines and PA catheters require a vascular selection. Other cases with an empty anesthesia type pause before automatic submission and remain available for manual review.
+
 ## 1.5.1 - 2026-09-24
 
 ### Fixed

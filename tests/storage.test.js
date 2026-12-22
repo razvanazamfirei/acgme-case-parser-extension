@@ -7,6 +7,11 @@ describe("Storage", () => {
   beforeEach(() => {
     State.reset();
     vi.resetAllMocks();
+    Storage.settingsReady = true;
+    Storage.clearing = false;
+    Storage.generation = 0;
+    Storage.chain = Promise.resolve();
+    Storage.pendingWrites.clear();
   });
 
   // -------------------------------------------------------------------------
@@ -85,6 +90,31 @@ describe("Storage", () => {
       chrome.storage.local.set.mockRejectedValue(new Error("write error"));
       await expect(Storage.saveState()).resolves.toBe(false);
     });
+
+    it("keeps the newer snapshot when an older write finishes last", async () => {
+      const writes = [];
+      let stored = {};
+      chrome.storage.local.set.mockImplementation(
+        (data) =>
+          new Promise((resolve) => {
+            writes.push(() => {
+              stored = structuredClone(data);
+              resolve();
+            });
+          }),
+      );
+      State.setCases([{ caseId: "A" }]);
+      State.setCaseStatus(0, "pending");
+      const first = Storage.saveState();
+      await vi.waitFor(() => expect(writes).toHaveLength(1));
+      State.setCaseStatus(0, "review");
+      const second = Storage.saveState();
+      writes[0]();
+      await vi.waitFor(() => expect(writes).toHaveLength(2));
+      writes[1]();
+      await Promise.all([first, second]);
+      expect(stored[STORAGE_KEYS.caseStatuses][0]).toBe("review");
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -109,6 +139,7 @@ describe("Storage", () => {
         stored = {};
       });
       const saving = Storage.saveState();
+      await Promise.resolve();
       const clearing = Storage.clearState();
       finishWrite();
       await Promise.all([saving, clearing]);
@@ -194,7 +225,8 @@ describe("Storage", () => {
 
     it("swallows errors silently", async () => {
       chrome.storage.sync.get.mockRejectedValue(new Error("sync error"));
-      await expect(Storage.loadSettings()).resolves.toBeUndefined();
+      await expect(Storage.loadSettings()).resolves.toBe(false);
+      expect(Storage.settingsReady).toBe(false);
     });
   });
 
@@ -218,6 +250,14 @@ describe("Storage", () => {
       expect(chrome.storage.sync.set).toHaveBeenCalledWith({
         [STORAGE_KEYS.settings]: settings,
       });
+    });
+
+    it("does not overwrite settings that failed to load", async () => {
+      Storage.settingsReady = false;
+      await expect(Storage.saveSettings({ submitDelay: 0 })).rejects.toThrow(
+        "not overwritten",
+      );
+      expect(chrome.storage.sync.set).not.toHaveBeenCalled();
     });
 
     it("throws when sync storage write fails", async () => {

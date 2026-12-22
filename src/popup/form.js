@@ -13,8 +13,20 @@ import { State } from "./state.js";
 import { UI } from "./ui.js";
 
 const CHECKBOX_ALIASES = {
-  airway: { "oral ett": "ett", lma: "supraglottic airway" },
+  airway: {
+    "oral ett": "ett",
+    lma: "supraglottic airway",
+    "double lumen tube": "dlt",
+  },
   vascular: { "pulmonary artery catheter": "pa catheter" },
+  monitoring: { "electrophysiologic mon": "neuromonitoring" },
+};
+
+const SELECT_ALIASES = {
+  procedureCategory: {
+    "cesarean del": "Cesarean Delivery",
+    "vaginal del": "Vaginal Delivery",
+  },
 };
 
 export const Form = {
@@ -54,6 +66,9 @@ export const Form = {
       }
       return { type: "none", original: value };
     }
+
+    const alias = SELECT_ALIASES[selectId]?.[String(value).toLowerCase()];
+    if (alias) value = alias;
 
     const options = [...select.options];
 
@@ -166,21 +181,20 @@ export const Form = {
   },
 
   setRadioGroup(name, value) {
-    if (!value) {
-      const emptyRadio = document.querySelector(
-        `input[name="${name}"][value=""]`,
-      );
-      if (emptyRadio) {
-        emptyRadio.checked = true;
-      }
-      return;
-    }
+    const radios = [...document.querySelectorAll(`input[name="${name}"]`)];
+    for (const radio of radios) radio.checked = false;
+    const wanted = value ?? "";
+    const match = radios.find((radio) => radio.value === wanted);
+    const selected = match || radios.find((radio) => radio.value === "");
+    if (selected) selected.checked = true;
+    return Boolean(match);
+  },
 
-    document.querySelectorAll(`input[name="${name}"]`).forEach((radio) => {
-      if (radio.value === value) {
-        radio.checked = true;
-      }
-    });
+  noteRadio(name, label, value) {
+    if (!this.setRadioGroup(name, value) && value) {
+      this.unmappedFields[name] = label;
+      UI.showMatchBadge(name, { type: "none", original: value });
+    }
   },
 
   getRadioGroup(name) {
@@ -261,9 +275,14 @@ export const Form = {
     UI.showMatchBadge(DOM.anesthesia, anesthesiaMatch);
     UI.showMatchBadge(DOM.procedureCategory, procedureCategoryMatch);
 
-    this.setRadioGroup("difficultAirway", caseData.difficultAirway || "");
-    this.setRadioGroup(
+    this.noteRadio(
+      "difficultAirway",
+      "Difficult Airway",
+      caseData.difficultAirway || "",
+    );
+    this.noteRadio(
       "lifeThreateningPathology",
+      "Life-threatening pathology",
       caseData.lifeThreateningPathology || "",
     );
 
@@ -323,7 +342,7 @@ export const Form = {
     };
   },
 
-  validate() {
+  validate({ forSubmission = false } = {}) {
     const missing = [];
     const warnings = [];
 
@@ -337,7 +356,9 @@ export const Form = {
     }
 
     // Imported values that could not be mapped need an explicit correction.
-    if (this.renderedCase === State.getCurrentCase()) {
+    const currentCase =
+      this.renderedCase === State.getCurrentCase() ? this.renderedCase : null;
+    if (currentCase) {
       for (const [key, label] of Object.entries(this.unmappedFields)) {
         if (
           key === "neuraxialBlockadeSite" &&
@@ -357,15 +378,18 @@ export const Form = {
         ["anesthesia", "Anesthesia Type"],
         ["procedureCategory", "Procedure Category"],
       ]) {
-        if (this.renderedCase?.[key] && !data[key])
+        if (currentCase[key] && !data[key])
           missing.push(`${label} (review imported value)`);
       }
     }
     if (!data.asa) {
       warnings.push("ASA");
     }
-    if (!data.anesthesia) {
-      warnings.push("Anesthesia Type");
+    if (currentCase?.isStandaloneLine) {
+      if (!data.vascularAccess) missing.push("Vascular access");
+    } else if (!data.anesthesia && !currentCase?.anesthesia) {
+      if (forSubmission) missing.push("Anesthesia Type");
+      else warnings.push("Anesthesia Type");
     }
     if (!data.procedureCategory) {
       warnings.push("Procedure Category");

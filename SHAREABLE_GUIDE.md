@@ -1,6 +1,6 @@
 # ACGME Case Submitter: Shareable Quick Guide
 
-Version: `1.5.1`
+Version: `1.5.2`
 
 ## What this extension does
 

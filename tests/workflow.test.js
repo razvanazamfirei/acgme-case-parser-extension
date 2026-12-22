@@ -3,6 +3,11 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../src/popup/app.js";
 import { ACGMEForm } from "../src/popup/acgme.js";
+import {
+  EXPECTED_COLUMNS,
+  STANDALONE_REQUIRED_COLUMNS,
+} from "../src/popup/constants.js";
+import { Excel } from "../src/popup/excel.js";
 import { Form } from "../src/popup/form.js";
 import { Navigation } from "../src/popup/navigation.js";
 import { State } from "../src/popup/state.js";
@@ -69,6 +74,157 @@ describe("popup case editing workflow", () => {
     expect(Form.getData().airway).toBe("Supraglottic Airway");
     expect(Form.getData().vascularAccess).toBe("PA Catheter");
   });
+
+  it("preserves the parser's airway, access and monitoring selections together", () => {
+    const { cases } = Excel.parseRows([
+      EXPECTED_COLUMNS,
+      [
+        "CASE-A",
+        "10/1/2026",
+        "TEST, ATTENDING",
+        "d",
+        "Procedure",
+        "6",
+        "GA",
+        "Intrathoracic non-cardiac",
+        "Double Lumen Tube; Video Laryngoscope",
+        "Pulmonary Artery Catheter",
+        "TEE; Electrophysiologic mon",
+      ],
+    ]);
+    State.setCases(cases);
+    Form.populate(State.getCurrentCase());
+    expect(Form.getData()).toMatchObject({
+      asa: "6",
+      airway: "DLT; Video Laryngoscope",
+      vascularAccess: "PA Catheter",
+      monitoring: "TEE; Neuromonitoring",
+    });
+    expect(Form.validate({ forSubmission: true }).isValid).toBe(true);
+  });
+
+  it("leaves invasive neuro monitoring for review without selecting electrophysiology", () => {
+    State.cases[0].monitoring = "TEE; Invasive neuro mon";
+    Form.populate(State.getCurrentCase());
+    expect(Form.getData().monitoring).toBe("TEE");
+    expect(Form.validate().missing).toContain(
+      "Monitoring (review imported value)",
+    );
+  });
+
+  it.each([
+    ["Arterial line", "Arterial Catheter"],
+    ["PA catheter", "PA Catheter"],
+  ])(
+    "requires vascular access instead of anesthesia for standalone %s",
+    (procedure, access) => {
+      const { cases } = Excel.parseRows([
+        STANDALONE_REQUIRED_COLUMNS,
+        [
+          "CASE-A",
+          "10/1/2026",
+          "TEST, ATTENDING",
+          "Line",
+          "2",
+          "Other (procedure cat)",
+          procedure,
+        ],
+      ]);
+      State.setCases(cases);
+      Form.populate(State.getCurrentCase());
+      expect(Form.getData()).toMatchObject({
+        anesthesia: "",
+        vascularAccess: access,
+      });
+      expect(Form.validate({ forSubmission: true })).toMatchObject({
+        isValid: true,
+        warnings: [],
+      });
+      expect(Form.validate().warnings).toEqual([]);
+      document.querySelector('input[name="vascular"]:checked').checked = false;
+      expect(Form.validate().missing).toContain("Vascular access");
+    },
+  );
+
+  it.each([
+    ["Cesarean del", "Cesarean Delivery"],
+    ["Vaginal del", "Vaginal Delivery"],
+  ])(
+    "allows manual fill but stops submission until the technique for %s is confirmed",
+    (category, expected) => {
+      Object.assign(State.cases[0], {
+        procedureCategory: category,
+        anesthesia: "",
+        asa: "2",
+        vascularAccess: "Arterial Catheter",
+      });
+      Form.populate(State.getCurrentCase());
+      expect(Form.getData().procedureCategory).toBe(expected);
+      expect(Form.validate()).toMatchObject({
+        isValid: true,
+        warnings: ["Anesthesia Type"],
+      });
+      const fill = vi.spyOn(ACGMEForm, "fill").mockResolvedValue({});
+      document.getElementById("fillSubmitBtn").click();
+      expect(fill).not.toHaveBeenCalled();
+      expect(Form.validate({ forSubmission: true }).missing).toEqual([
+        "Anesthesia Type",
+      ]);
+      document.getElementById("anesthesia").value = "Spinal";
+      document.getElementById("fillSubmitBtn").click();
+      expect(fill).toHaveBeenCalledWith(true);
+    },
+  );
+
+  it("pauses a batch on a missing technique and rechecks it before saving", async () => {
+    State.setCases([
+      { ...State.cases[0], anesthesia: "", procedureCategory: "Cesarean del" },
+    ]);
+    Form.populate(State.getCurrentCase());
+    const fill = vi
+      .spyOn(ACGMEForm, "fill")
+      .mockResolvedValue({ success: true, submitted: true });
+    const { BeastMode } = globalThis.__APP_TEST_API__;
+    const batch = BeastMode.start();
+    expect(BeastMode.isPaused).toBe(true);
+    expect(document.getElementById("validationText").textContent).toContain(
+      "Anesthesia Type",
+    );
+    BeastMode.resume();
+    await vi.waitFor(() => expect(BeastMode.isPaused).toBe(true));
+    expect(fill).not.toHaveBeenCalled();
+    const field = document.getElementById("anesthesia");
+    field.value = "Epidural";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    BeastMode.resume();
+    await batch;
+    expect(fill).toHaveBeenCalledTimes(1);
+    expect(State.getCurrentCase().anesthesia).toBe("Epidural");
+  });
+
+  it.each([
+    ["Interscalene; Cervical", "Interscalene"],
+    ["Lumbar; Adductor Canal", "Adductor Canal"],
+    ["Erector Spinae Plane; T 1-7", "Erector Spinae Plane"],
+    [
+      "Other - peripheral nerve blockade site; Cervical",
+      "Other - peripheral nerve blockade site",
+    ],
+  ])(
+    "uses the peripheral site in %s without adding a second site for the level",
+    (primaryBlock, expected) => {
+      const comments = `Procedure | Block: ${primaryBlock}`;
+      Object.assign(State.cases[0], {
+        anesthesia: "PNB Single",
+        primaryBlock,
+        comments,
+      });
+      Form.populate(State.getCurrentCase());
+      expect(Form.getData().peripheralNerveBlockadeSite).toBe(expected);
+      expect(Form.getData().neuraxialBlockadeSite).toBe("");
+      expect(Form.getData().comments).toBe(comments);
+    },
+  );
 
   it.each(["T 1-7", "T 8-12"])(
     "preserves imported thoracic block range %s",
@@ -144,6 +300,7 @@ describe("popup case editing workflow", () => {
     const input = document.getElementById("attending");
     input.value = "CORRECTED, ATTENDING";
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() => expect(chrome.storage.local.set).toHaveBeenCalled());
     const stored = structuredClone(
       chrome.storage.local.set.mock.calls.at(-1)[0],
     );
@@ -275,6 +432,37 @@ describe("popup case editing workflow", () => {
     Navigation.goToCase(1);
     Navigation.goToCase(0);
     expect(document.getElementById("manualRecovery").open).toBe(false);
+  });
+
+  it("suggests attending names from the connected tab without changing the import", async () => {
+    Target.bind(42);
+    chrome.tabs.get.mockResolvedValueOnce({
+      id: 42,
+      url: "https://apps.acgme.org/ads/CaseLogs/CaseEntry/New",
+    });
+    chrome.tabs.sendMessage.mockImplementationOnce((_tab, _message, respond) =>
+      respond({
+        success: true,
+        options: [{ text: "TEST, NAME", value: "123" }],
+      }),
+    );
+    const attending = document.getElementById("attending");
+    attending.focus();
+    await vi.waitFor(() =>
+      expect(document.querySelector("#attendingOptions option")?.value).toBe(
+        "TEST, NAME",
+      ),
+    );
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      42,
+      { action: "getAttendingOptions", suggestionsOnly: true },
+      expect.any(Function),
+    );
+    expect(attending.value).toBe("ORIGINAL, ATTENDING");
+    chrome.tabs.get.mockRejectedValueOnce(new Error("closed"));
+    await ACGMEForm.refreshAttendingOptions();
+    expect(document.querySelector("#attendingOptions option")).toBeNull();
+    expect(attending.value).toBe("ORIGINAL, ATTENDING");
   });
 
   it("opens the connected ACGME tab without changing case progress", async () => {
@@ -527,7 +715,7 @@ describe("popup case editing workflow", () => {
     expect(State.getCaseStatus(0)).toBe("review");
     expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
     expect(document.getElementById("statusMessage").textContent).toContain(
-      "Could not recheck",
+      "was closed",
     );
   });
 
@@ -543,8 +731,14 @@ describe("popup case editing workflow", () => {
       document.getElementById("storageError").classList.contains("hidden"),
     ).toBe(false);
     chrome.storage.local.set.mockResolvedValue(undefined);
+    const calls = chrome.storage.local.set.mock.calls.length;
     document.getElementById("retrySaveBtn").click();
-    await Promise.resolve();
+    await vi.waitFor(() => {
+      expect(chrome.storage.local.set.mock.calls.length).toBeGreaterThan(calls);
+      expect(
+        document.getElementById("storageError").classList.contains("hidden"),
+      ).toBe(true);
+    });
     expect(
       document.getElementById("storageError").classList.contains("hidden"),
     ).toBe(true);

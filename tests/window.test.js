@@ -29,6 +29,22 @@ describe("case window", () => {
     );
   });
 
+  it("asks the open case window to connect to the ACGME tab just clicked", async () => {
+    chrome.runtime.getContexts.mockResolvedValue([
+      {
+        documentUrl: "chrome-extension://test/src/popup/index.html?tab=11",
+        windowId: 7,
+        tabId: 3,
+      },
+    ]);
+    await openCaseWindow(acgmeTab);
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(3, {
+      action: "bindTarget",
+      tabId: 42,
+    });
+    expect(chrome.windows.create).not.toHaveBeenCalled();
+  });
+
   it("focuses the existing case window without replacing its connection or session", async () => {
     chrome.runtime.getContexts.mockResolvedValue([
       {

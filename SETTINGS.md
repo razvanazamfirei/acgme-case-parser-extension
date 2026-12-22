@@ -12,11 +12,11 @@ Open settings from the gear icon in the popup header.
 
 - Type: text (`LASTNAME, FIRSTNAME`)
 - Used when case-level attending cannot be matched
-- Final fallback remains `FACULTY, FACULTY` if available in ACGME dropdown
+- Final fallback selects `FACULTY, FACULTY` when it is available, shows a warning, and does not submit that case
 
 ## Auto-submit Delay
 
-- Type: range (`0` to `2` seconds)
+- Type: range (`0.5` to `2` seconds)
 - Delay between fill completion and submit click
 
 ## Auto-fill Cardiac Case Extras

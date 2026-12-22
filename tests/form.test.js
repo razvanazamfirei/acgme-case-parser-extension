@@ -19,6 +19,7 @@ function buildFormDOM() {
       <option value="2">ASA 2</option>
       <option value="2E">ASA 2E</option>
       <option value="5E">ASA 5E</option>
+      <option value="6">6</option>
     </select>
     <select id="anesthesia">
       <option value="">Select</option>
@@ -30,6 +31,7 @@ function buildFormDOM() {
     <select id="procedureCategory">
       <option value="">Select</option>
       <option value="Cardiac with CPB">Cardiac with CPB</option>
+      <option value="Cesarean Delivery">Cesarean Delivery</option>
     </select>
     <details id="neuraxialBlockadeSection" class="hidden">
       <input
@@ -112,6 +114,19 @@ describe("Form", () => {
       const result = Form.setSelect("asa", "");
       expect(result.type).toBe("none");
       expect(sel.value).toBe("");
+    });
+
+    it("maps a parser delivery alias onto the popup option", () => {
+      const result = Form.setSelect("procedureCategory", "Cesarean del");
+      expect(result.type).toBe("exact");
+      expect(document.getElementById("procedureCategory").value).toBe(
+        "Cesarean Delivery",
+      );
+    });
+
+    it("selects ASA 6", () => {
+      expect(Form.setSelect("asa", "6").type).toBe("exact");
+      expect(document.getElementById("asa").value).toBe("6");
     });
 
     it("exact match sets value directly", () => {
@@ -264,6 +279,12 @@ describe("Form", () => {
         'input[name="difficultAirway"][value=""]',
       );
       expect(emptyRadio.checked).toBe(true);
+    });
+
+    it("clears a previous radio when the next value does not match", () => {
+      Form.setRadioGroup("difficultAirway", "Unanticipated");
+      expect(Form.setRadioGroup("difficultAirway", "non-trauma")).toBe(false);
+      expect(Form.getRadioGroup("difficultAirway")).toBe("");
     });
 
     it("getRadioGroup returns empty string when none checked", () => {

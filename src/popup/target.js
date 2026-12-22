@@ -8,6 +8,10 @@ const matches = (tab) =>
 export const Target = {
   tabId: null,
 
+  bind(tabId) {
+    this.tabId = tabId;
+  },
+
   async get() {
     if (this.tabId == null) {
       const parameter = new URLSearchParams(location.search).get("tab");

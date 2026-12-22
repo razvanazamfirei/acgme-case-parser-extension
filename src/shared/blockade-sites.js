@@ -189,8 +189,15 @@ export function resolvePeripheralBlockadeSiteSelections(caseData) {
 
   const selectedTypes = [];
   const mappedToOther = [];
+  const tokens = extractPrimaryBlockTokens(caseData);
+  const hasPeripheralSite = tokens.some((token) =>
+    PERIPHERAL_NERVE_BLOCKADE_SITE_OPTIONS.includes(token),
+  );
 
-  for (const token of extractPrimaryBlockTokens(caseData)) {
+  for (const token of tokens) {
+    // The parser can append a spinal level to a named peripheral site.
+    if (hasPeripheralSite && NEURAXIAL_BLOCKADE_SITE_OPTIONS.includes(token))
+      continue;
     const type = mapPeripheralBlockTokenToType(token);
     if (!type) {
       continue;

@@ -15,7 +15,7 @@ function buildSettingsDOM() {
       <option value="CHOP">CHOP</option>
     </select>
     <input type="text" id="settingDefaultAttending" value="" />
-    <input type="range" id="settingSubmitDelay" value="0.5" min="0" max="3" />
+    <input type="range" id="settingSubmitDelay" value="0.5" min="0.5" max="2" />
     <span id="submitDelayValue">0.5s</span>
     <input type="checkbox" id="settingCardiacAutoFill" checked />
     <input type="checkbox" id="settingAuto5EPathology" checked />
@@ -40,6 +40,7 @@ describe("Settings", () => {
       showWarnings: false,
     };
     vi.resetAllMocks();
+    Storage.settingsReady = true;
   });
 
   describe("readFromUI()", () => {
@@ -115,6 +116,17 @@ describe("Settings", () => {
       expect(
         document.getElementById("settingsSection").classList.contains("hidden"),
       ).toBe(true);
+    });
+
+    it("does not save when settings failed to load", async () => {
+      Storage.settingsReady = false;
+      Settings.applyToUI();
+      expect(document.getElementById("saveSettingsBtn").disabled).toBe(true);
+      await Settings.save();
+      expect(Storage.saveSettings).not.toHaveBeenCalled();
+      expect(document.getElementById("statusMessage").textContent).toContain(
+        "not saved",
+      );
     });
 
     it("shows error message when save fails", async () => {

@@ -22,13 +22,16 @@ describe("server-backed submission evidence", () => {
         '<tr><td>11/2/2026 8:00 AM</td><td>CASE-1</td><td>11/1/2026</td><td><a href="/ads/CaseLogs/CaseEntry/Edit/123">Edit</a></td></tr>',
     });
     const rows = await getRecentCases();
-    expect(rows).toEqual([
-      {
-        caseId: "CASE-1",
-        date: "11/1/2026",
-        key: JSON.stringify(["/ads/CaseLogs/CaseEntry/Edit/123"]),
-      },
-    ]);
+    expect(rows).toEqual({
+      confirmable: true,
+      cases: [
+        {
+          caseId: "CASE-1",
+          date: "11/1/2026",
+          key: JSON.stringify(["/ads/CaseLogs/CaseEntry/Edit/123"]),
+        },
+      ],
+    });
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
       residentProgramDetailId: [42],
       patientIdDisplayName: "Case ID",
@@ -58,7 +61,7 @@ describe("server-backed submission evidence", () => {
       ok: true,
       text: async () => '<tr><td colspan="4">No cases</td></tr>',
     });
-    expect(await getRecentCases()).toEqual([]);
+    expect(await getRecentCases()).toEqual({ confirmable: true, cases: [] });
   });
 
   it("keeps the same identity when only the displayed creation time changes", async () => {
@@ -73,7 +76,7 @@ describe("server-backed submission evidence", () => {
       text: async () => row("1 minute ago"),
     });
     const before = await getRecentCases();
-    expect((await getRecentCases())[0].key).toBe(before[0].key);
+    expect((await getRecentCases()).cases[0].key).toBe(before.cases[0].key);
   });
 
   it.each([
@@ -84,6 +87,37 @@ describe("server-backed submission evidence", () => {
     document.getElementById("UrlGetLastFive").value = url;
     await expect(getRecentCases()).rejects.toThrow("unavailable");
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("accepts an absolute same-origin record link", async () => {
+    fetch.mockResolvedValue({
+      ok: true,
+      text: async () =>
+        '<tr><td>Now</td><td>CASE-1</td><td>11/1/2026</td><td><a href="https://apps.acgme.org/ads/CaseLogs/CaseEntry/Edit/123">Edit</a></td></tr>',
+    });
+    expect((await getRecentCases()).cases[0].key).toBe(
+      JSON.stringify(["/ads/CaseLogs/CaseEntry/Edit/123"]),
+    );
+  });
+
+  it("does not confirm a list that includes more than one resident", async () => {
+    document
+      .getElementById("Residents")
+      .insertAdjacentHTML("beforeend", '<option value="43">Other</option>');
+    expect(await getRecentCases()).toEqual({
+      confirmable: false,
+      cases: [],
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects markup that is not a case table", async () => {
+    fetch.mockResolvedValue({
+      ok: true,
+      text: async () => '<tr><td><img src="x" onerror="alert(1)"></td></tr>',
+    });
+    await expect(getRecentCases()).rejects.toThrow("Unexpected response");
+    expect(document.querySelector("img")).toBeNull();
   });
 
   it("rejects a missing resident list", async () => {

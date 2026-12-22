@@ -26,7 +26,10 @@
             <button
               type="button"
               id="settingsToggle"
-              class="bg-white/20 hover:bg-white/30 border-0 rounded-md p-1.5 cursor-pointer text-white flex items-center justify-center transition-colors"
+              class="bg-white/20 hover:bg-white/30 border-0 rounded-md p-1.5 cursor-pointer flex items-center justify-center transition-colors"
+              aria-label="Settings"
+              aria-expanded="false"
+              aria-controls="settingsSection"
               title="Settings">
               <svg
                 aria-hidden="true"
@@ -90,7 +93,10 @@
               class="rounded" />
             <span>
               Auto-fill cardiac case extras
-              <span class="info-tooltip">
+              <button
+                type="button"
+                class="info-tooltip"
+                aria-label="More information">
                 <svg
                   aria-hidden="true"
                   class="info-icon"
@@ -114,7 +120,7 @@
                   Automatically checks TEE, arterial line, central line, PA
                   catheter, and ultrasound guidance for cardiac cases
                 </span>
-              </span>
+              </button>
             </span>
           </label>
           <label class="checkbox-label">
@@ -190,6 +196,7 @@
               <button
                 type="button"
                 id="uploadBtn"
+                aria-describedby="fileName"
                 class="upload-btn inline-flex items-center justify-center gap-1.5 px-4 py-2 border-0 rounded-md text-sm font-medium cursor-pointer transition-all bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed">
                 Choose Excel File
               </button>
@@ -298,12 +305,16 @@
           <div class="grid grid-cols-2 gap-3">
             <div class="form-field col-span-2">
               <label for="attending">Attending</label>
-              <input type="text" id="attending" />
+              <input type="text" id="attending" list="attendingOptions" />
+              <datalist id="attendingOptions"></datalist>
             </div>
             <div class="form-field">
               <label for="ageCategory">
                 Age
-                <span class="info-tooltip">
+                <button
+                  type="button"
+                  class="info-tooltip"
+                  aria-label="More information">
                   <svg
                     aria-hidden="true"
                     class="info-icon"
@@ -327,7 +338,7 @@
                     ACGME age categories: a=&lt;3mo, b=3mo-3yr, c=3-12yr,
                     d=12-65yr, e=≥65yr
                   </span>
-                </span>
+                </button>
               </label>
               <select id="ageCategory">
                 <option value="">Select</option>
@@ -347,6 +358,7 @@
                 <option value="3">3</option>
                 <option value="4">4</option>
                 <option value="5">5</option>
+                <option value="6">6</option>
                 <option value="1E">1E</option>
                 <option value="2E">2E</option>
                 <option value="3E">3E</option>
@@ -372,7 +384,10 @@
             <div class="form-field">
               <label for="procedureCategory">
                 Procedure Category
-                <span class="info-tooltip">
+                <button
+                  type="button"
+                  class="info-tooltip"
+                  aria-label="More information">
                   <svg
                     aria-hidden="true"
                     class="info-icon"
@@ -397,7 +412,7 @@
                     Open vs endovascular approach matters for vascular/cerebral
                     cases.</span
                   >
-                </span>
+                </button>
               </label>
               <select id="procedureCategory" class="text-sm">
                 <option value="">Select</option>
@@ -745,7 +760,7 @@
                     name="monitoring"
                     value="Neuromonitoring"
                     class="rounded" />
-                  <span>Neuro</span>
+                  <span>Electrophysiologic</span>
                 </label>
                 <label class="checkbox-label">
                   <input
@@ -762,7 +777,10 @@
             <div class="form-field">
               <span class="field-label">
                 Difficult Airway
-                <span class="info-tooltip">
+                <button
+                  type="button"
+                  class="info-tooltip"
+                  aria-label="More information">
                   <svg
                     aria-hidden="true"
                     class="info-icon"
@@ -786,7 +804,7 @@
                     >Anticipated: known difficulty. Unanticipated: unexpected
                     difficulty during procedure. None: standard airway.</span
                   >
-                </span>
+                </button>
               </span>
               <div class="space-y-1.5 mt-1">
                 <label class="checkbox-label">
@@ -873,6 +891,7 @@
           <!-- Validation Summary -->
           <div
             id="validationSummary"
+            role="alert"
             class="hidden mt-3 p-3 bg-yellow-50 border border-yellow-200 rounded-md">
             <div class="flex items-start gap-2">
               <svg

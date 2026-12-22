@@ -100,6 +100,13 @@ describe("State", () => {
       expect(stats.skipped).toBe(0);
     });
 
+    it("counts an unknown status as pending", () => {
+      State.setCases(makeCases(1));
+      State.setCaseStatus(0, "archived");
+      expect(State.getStats().pending).toBe(1);
+      expect(Number.isNaN(State.getStats().pending)).toBe(false);
+    });
+
     it("returns zeros for empty cases", () => {
       const stats = State.getStats();
       expect(stats.pending).toBe(0);

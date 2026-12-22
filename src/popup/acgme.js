@@ -7,7 +7,7 @@ import { Storage } from "./storage.js";
 import { Target } from "./target.js";
 import { UI } from "./ui.js";
 
-function sendMessage(tabId, message) {
+function sendMessage(tabId, message, timeout = 6000) {
   return new Promise((resolve) => {
     const timer = setTimeout(
       () =>
@@ -16,7 +16,7 @@ function sendMessage(tabId, message) {
           uncertain: true,
           errors: ["ACGME page did not respond."],
         }),
-      6000,
+      timeout,
     );
     chrome.tabs.sendMessage(tabId, message, (response) => {
       clearTimeout(timer);
@@ -48,6 +48,7 @@ async function confirmSubmission(attempt, cancelled) {
     const response = await sendMessage(attempt.tabId, {
       action: "getRecentCases",
     });
+    if (response.confirmable === false) return false;
     if (
       response.success &&
       Array.isArray(response.cases) &&
@@ -66,7 +67,8 @@ async function confirmSubmission(attempt, cancelled) {
 }
 
 async function waitForPage(tabId, cancelled) {
-  const deadline = Date.now() + 8000;
+  const requireBlank = ACGMEForm.needsFreshForm;
+  const deadline = Date.now() + (requireBlank ? 15000 : 8000);
   do {
     if (cancelled()) return false;
     // The old document can still answer messages while a save navigation is pending.
@@ -76,9 +78,12 @@ async function waitForPage(tabId, cancelled) {
       await wait(250);
       continue;
     }
-    const response = await sendMessage(tabId, { action: "getPageState" });
-    if (response.blocked) throw new Error(response.errors.join("; "));
-    if (response.ready) return true;
+    const response = await sendMessage(tabId, { action: "getPageState" }, 1000);
+    if (response.blocked) throw new Error(response.errors?.join("; ") || "");
+    if (requireBlank ? response.blank : response.ready) {
+      if (requireBlank) ACGMEForm.needsFreshForm = false;
+      return true;
+    }
     if (cancelled()) return false;
     await wait(250);
   } while (Date.now() < deadline);
@@ -94,9 +99,29 @@ function refreshCase() {
 
 export const ACGMEForm = {
   busy: false,
+  needsFreshForm: false,
   controller: null,
   cancel() {
     this.controller?.abort();
+  },
+
+  async refreshAttendingOptions() {
+    const list = document.getElementById("attendingOptions");
+    list.replaceChildren();
+    // Keep the field editable while the ACGME tab is unavailable.
+    const tab = await Target.get().catch(() => null);
+    if (!tab) return;
+    const response = await sendMessage(tab.id, {
+      action: "getAttendingOptions",
+      suggestionsOnly: true,
+    }).catch(() => null);
+    if (!response?.success || Target.tabId !== tab.id) return;
+    const options = response.options.map(({ text }) => {
+      const option = document.createElement("option");
+      option.value = text;
+      return option;
+    });
+    list.replaceChildren(...options);
   },
 
   async fill(andSubmit = false, { signal } = {}) {
@@ -189,7 +214,12 @@ export const ACGMEForm = {
             action: "getRecentCases",
           });
           if (cancelled()) return cancellation();
-          if (!baseline.success || !Array.isArray(baseline.cases)) {
+          if (baseline.confirmable === false) {
+            result.uncertain = true;
+            result.errors = [
+              "Recent cases include more than one resident, so this save cannot be confirmed automatically. Submit it in ACGME, then choose Mark submitted.",
+            ];
+          } else if (!baseline.success || !Array.isArray(baseline.cases)) {
             result.errors = [
               "The form is filled. Open ACGME to submit it, then choose Mark submitted here.",
             ];
@@ -246,6 +276,7 @@ export const ACGMEForm = {
           }
         }
       }
+      if (ownsCase() && result.submitted) this.needsFreshForm = true;
       if (ownsCase()) this._handleFillResult(result, andSubmit, index);
       return result;
     } catch (error) {
@@ -299,10 +330,11 @@ export const ACGMEForm = {
           "Save still unconfirmed. Open ACGME to check, then use Update status manually. No new submission was made.",
           "warning",
         );
-    } catch {
+    } catch (error) {
       if (State.cases !== cases) return;
       UI.showStatus(
-        "Could not recheck this save. Open ACGME and check the case there.",
+        error?.message ||
+          "Could not recheck this save. Open ACGME and check the case there.",
         "warning",
       );
     } finally {
