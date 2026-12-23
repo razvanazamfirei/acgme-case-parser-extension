@@ -61,6 +61,12 @@
   color: rgb(116 66 16);
 }
 
+.stat.review,
+.status-badge.review {
+  background: rgb(254 226 226);
+  color: rgb(153 27 27);
+}
+
 /* Match badges - fuzzy match indicators */
 .match-badge {
   display: inline-block;
@@ -441,6 +447,9 @@ body {
   line-height: 1.25rem;
   border-width: 1px;
   border-style: solid;
+  white-space: pre-line;
+  max-height: 10rem;
+  overflow-y: auto;
 }
 
 .status-message.success {
@@ -459,6 +468,12 @@ body {
   background-color: rgb(239 246 255);
   border-color: rgb(147 197 253);
   color: rgb(29 78 216);
+}
+
+.status-message.warning {
+  background-color: rgb(255 251 235);
+  border-color: rgb(252 211 77);
+  color: rgb(146 64 14);
 }
 
 dialog::backdrop {

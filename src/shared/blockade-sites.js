@@ -1,3 +1,5 @@
+import { anesthesiaTechniques } from "./anesthesia.js";
+
 export const NEURAXIAL_BLOCKADE_SITE_AREA =
   "Neuraxial Blockade Site (Optional)";
 
@@ -62,13 +64,11 @@ const NEURAXIAL_BLOCKADE_SITE_MATCHERS = [
   { pattern: /\bcervical\b/, type: "Cervical" },
   { pattern: /\blumbar\b/, type: "Lumbar" },
   {
-    pattern:
-      /\b(?:t\s*1\s*-\s*7|t1\s*-\s*7|thoracic\s*1\s*-\s*7|thoracic\s*1\s*(?:to|-)\s*7)\b/,
+    pattern: /\b(?:t|thoracic)\s*1\s+(?:to\s+)?(?:t\s*)?7\b/,
     type: "T 1-7",
   },
   {
-    pattern:
-      /\b(?:t\s*8\s*-\s*12|t8\s*-\s*12|thoracic\s*8\s*-\s*12|thoracic\s*8\s*(?:to|-)\s*12)\b/,
+    pattern: /\b(?:t|thoracic)\s*8\s+(?:to\s+)?(?:t\s*)?12\b/,
     type: "T 8-12",
   },
 ];
@@ -93,15 +93,8 @@ export function isPeripheralBlockAnesthesia(anesthesia) {
 }
 
 export function isNeuraxialBlockAnesthesia(anesthesia) {
-  const normalized = String(anesthesia || "").trim();
-  return (
-    normalized === "Spinal" ||
-    normalized === "Epidural" ||
-    normalized === "CSE" ||
-    normalized === "GA; CSE" ||
-    normalized === "DPE" ||
-    normalized === "GA; DPE"
-  );
+  const techniques = anesthesiaTechniques(String(anesthesia || "").trim());
+  return techniques.includes("Spinal") || techniques.includes("Epidural");
 }
 
 function extractPrimaryBlockTokens(caseData) {
@@ -182,7 +175,7 @@ export function resolvePeripheralBlockadeSiteSelections(caseData) {
   const explicitSelections = splitBlockadeSiteValues(
     caseData.peripheralNerveBlockadeSite,
   );
-  if (explicitSelections.length > 0) {
+  if (Object.hasOwn(caseData, "peripheralNerveBlockadeSite")) {
     return {
       selectedTypes: uniqueValues(explicitSelections),
       mappedToOther: [],
@@ -196,9 +189,23 @@ export function resolvePeripheralBlockadeSiteSelections(caseData) {
 
   const selectedTypes = [];
   const mappedToOther = [];
+  const sites = extractPrimaryBlockTokens(caseData).map((token) => ({
+    token,
+    type: mapPeripheralBlockTokenToType(token),
+  }));
+  const hasPeripheralSite = sites.some(
+    ({ type }) => type && type !== OTHER_PERIPHERAL_NERVE_BLOCKADE_SITE,
+  );
 
-  for (const token of extractPrimaryBlockTokens(caseData)) {
-    const type = mapPeripheralBlockTokenToType(token);
+  for (const { token, type } of sites) {
+    // Some exports append a spinal level to an already named peripheral site.
+    if (
+      hasPeripheralSite &&
+      NEURAXIAL_BLOCKADE_SITE_OPTIONS.some(
+        (level) => level.toLowerCase() === token.toLowerCase(),
+      )
+    )
+      continue;
     if (!type) {
       continue;
     }
@@ -219,7 +226,7 @@ export function resolveNeuraxialBlockadeSiteSelections(caseData) {
   const explicitSelections = splitBlockadeSiteValues(
     caseData.neuraxialBlockadeSite,
   );
-  if (explicitSelections.length > 0) {
+  if (Object.hasOwn(caseData, "neuraxialBlockadeSite")) {
     return {
       selectedTypes: uniqueValues(explicitSelections),
       unmappedTokens: [],

@@ -30,20 +30,57 @@ describe.skipIf(!existsSync(targetPath))(
       );
     });
 
-    it.each(["CSE", "GA; CSE"])(
-      "fills both neuraxial techniques for %s on the ACGME snapshot",
-      (anesthesia) => {
+    it.each([
+      ["CSE", false, true, true],
+      ["GA; CSE", true, true, true],
+      ["GA; Epidural", true, false, true],
+      ["Epidural", false, false, true],
+      ["Spinal", false, true, false],
+      ["GA", true, false, false],
+    ])(
+      "fills only the expected techniques for %s on the ACGME snapshot",
+      (anesthesia, ga, spinal, epidural) => {
         const result = fillCase({ anesthesia });
         expect(result.success).toBe(true);
-        expect(document.getElementById("1256331").checked).toBe(true);
-        expect(document.getElementById("1256332").checked).toBe(true);
+        expect(document.getElementById("1256331").checked).toBe(spinal);
+        expect(document.getElementById("1256332").checked).toBe(epidural);
         expect(document.getElementById("156646").checked).toBe(false);
         expect(document.getElementById("156757").checked).toBe(false);
-        expect(document.getElementById("1256330").checked).toBe(
-          anesthesia === "GA; CSE",
-        );
+        expect(document.getElementById("1256330").checked).toBe(ga);
       },
     );
+
+    it("refuses the form when it saves over an existing case", () => {
+      const { form } = document.getElementById(getFieldId("caseId"));
+      form.setAttribute("action", "/ads/CaseLogs/CaseEntry/Edit/1");
+      expect(fillCase({ anesthesia: "GA" }).success).toBe(false);
+      expect(document.getElementById("1256330").checked).toBe(false);
+    });
+
+    it("fills the mapped selections and clears them between cases", () => {
+      fillCase({
+        asa: "6",
+        airway: "LMA",
+        vascularAccess: "PA Catheter",
+        monitoring: "Neuromonitoring",
+        lifeThreateningPathology: "Trauma",
+        difficultAirway: "Anticipated",
+      });
+      const ids = [
+        "156631",
+        "1256333",
+        "156700",
+        "156708",
+        "CaseTypes_134",
+        "CaseTypes_148",
+      ];
+      for (const id of ids)
+        expect(document.getElementById(id).checked).toBe(true);
+      fillCase({ anesthesia: "GA", airway: "Double Lumen Tube" });
+      for (const id of ids)
+        expect(document.getElementById(id).checked).toBe(false);
+      expect(document.getElementById("1256336").checked).toBe(true);
+    });
 
     it("fills a representative case on real ACGME DOM snapshot", () => {
       const result = fillCase({
@@ -59,8 +96,6 @@ describe.skipIf(!existsSync(targetPath))(
         vascularAccess: "Arterial Catheter",
         monitoring: "TEE",
         comments: "Verification run | Block: lumbar",
-        cardiacAutoFill: true,
-        auto5EPathology: true,
         showWarnings: true,
       });
 

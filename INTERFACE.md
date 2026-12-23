@@ -104,19 +104,20 @@ Behavior:
 
 `Procedure Name` canonical values and their mappings:
 
-| `Procedure Name`         | `anesthesia` | `airway`   | `vascularAccess`            |
-| ------------------------ | ------------ | ---------- | --------------------------- |
-| `Intubation complex`     | `GA`         | `Oral ETT` |                             |
-| `Intubation routine`     | `GA`         | `Oral ETT` |                             |
-| `LMA`                    | `GA`         | `LMA`      |                             |
-| `Arterial line`          |              |            | `Arterial Catheter`         |
-| `PA catheter`            |              |            | `Pulmonary Artery Catheter` |
-| `Epidural Blood Patch`   | `Epidural`   |            |                             |
-| `Epidural`               | `Epidural`   |            |                             |
-| `CSE`                    | `CSE`        |            |                             |
-| `DPE`                    | `DPE`        |            |                             |
-| `Spinal`                 | `Spinal`     |            |                             |
-| `Peripheral nerve block` | `PNB Single` |            |                             |
+| `Procedure Name`         | `anesthesia`   | `airway`   | `vascularAccess`            |
+| ------------------------ | -------------- | ---------- | --------------------------- |
+| `Intubation complex`     | `GA`           | `Oral ETT` |                             |
+| `Intubation routine`     | `GA`           | `Oral ETT` |                             |
+| `LMA`                    | `GA`           | `LMA`      |                             |
+| `Arterial line`          |                |            | `Arterial Catheter`         |
+| `PA catheter`            |                |            | `Pulmonary Artery Catheter` |
+| `Epidural Blood Patch`   | `Epidural`     |            |                             |
+| `Epidural`               | `Epidural`     |            |                             |
+| `GA; Epidural`           | `GA; Epidural` |            |                             |
+| `CSE`                    | `CSE`          |            |                             |
+| `GA; CSE`                | `GA; CSE`      |            |                             |
+| `Spinal`                 | `Spinal`       |            |                             |
+| `Peripheral nerve block` | `PNB Single`   |            |                             |
 
 ## Accepted Value Sets
 
@@ -140,16 +141,28 @@ Behavior:
 
 `Anesthesia Type`:
 
-- `GA`, `MAC`, `Spinal`, `Epidural`, `CSE`, `GA; CSE`, `DPE`, `GA; DPE`, `PNB Continuous`, `PNB Single`
-- `CSE` and `DPE` select Spinal and Epidural together on one entry.
-  `GA; CSE` and `GA; DPE` also select GA. The dedicated CSE checkbox stays clear.
-  Both import formats recognize `Dural puncture epidural` as `DPE`.
-  `Epidural` alone selects only Epidural.
+- `GA`, `MAC`, `Spinal`, `Epidural`, `GA; Epidural`, `CSE`, `GA; CSE`, `PNB Continuous`, `PNB Single`
+- `CSE` selects Spinal and Epidural together. `GA; CSE` also selects GA.
+  The dedicated CSE checkbox stays clear. Both combinations use one entry.
+- Both import formats and saved sessions accept `DPE` and `Dural puncture epidural`
+  as aliases for `Epidural`. A `GA;` prefix keeps GA selected. These labels
+  never select Spinal.
 
 Multi-value fields:
 
 - `Airway Management`, `Specialized Vascular Access`, and
   `Specialized Monitoring Techniques` use `;`-delimited values.
+- The popup resolves each token separately. It accepts the following aliases.
+
+| Imported token              | Popup value           |
+| --------------------------- | --------------------- |
+| `Oral ETT`                  | `ETT`                 |
+| `LMA`                       | `Supraglottic Airway` |
+| `Double Lumen Tube`         | `DLT`                 |
+| `Pulmonary Artery Catheter` | `PA Catheter`         |
+| `Electrophysiologic mon`    | `Neuromonitoring`     |
+
+The popup also accepts `Cesarean del` and `Vaginal del` as delivery categories.
 
 ## Popup Runtime Model
 
@@ -182,8 +195,39 @@ Format-specific notes:
   `vascularAccess` are derived from `Procedure Name`; `comments` combines
   `Original Procedure` and `Primary Block`; `difficultAirway` is always `""`.
 
-Dates are formatted as `M/D/YYYY`. Excel serial numbers are converted using UTC
-to avoid timezone-dependent off-by-one errors.
+Standalone arterial line and PA catheter rows set `isStandaloneLine`. They
+require a catheter selection and allow blank anesthesia. Unrecognized procedure
+names remain in `unknownProcedure` until the user selects a technique, airway or
+catheter. Every standalone row sets `isStandalone`, which turns off the cardiac
+and intrathoracic defaults in the popup.
+
+When the user changes a field, the popup sets that field to `true` in the row's
+`edited` object. Category defaults do not apply to an edited field. The content
+script adds no defaults and fills in only what it receives.
+
+The importer preserves CSV case IDs as text. For numeric Excel cells it uses
+the displayed ID only when the formatting adds leading zeros. Repeated IDs
+retain independent row positions, edits and statuses.
+
+Dates use `M/D/YYYY` with optional zero padding. Excel serial numbers use the
+workbook's 1900 or 1904 calendar. ISO timestamps keep their written calendar
+day. Invalid dates remain visible for correction.
+
+The importer omits `neuraxialBlockadeSite`, `peripheralNerveBlockadeSite` and
+`lifeThreateningPathology`; the popup then derives them. Once present, the value
+is final and `""` means none.
+
+Each row has one status:
+
+| Status      | Meaning                                              |
+| ----------- | ---------------------------------------------------- |
+| `pending`   | Not sent. Beast Mode submits only these rows.        |
+| `submitted` | ACGME accepted the case.                             |
+| `skipped`   | The user skipped the case.                           |
+| `review`    | Sent, but the popup does not know if ACGME saved it. |
+
+The popup saves `review` before it sends a case and replaces it once the outcome
+is known.
 
 ## Popup <-> Content Script Message API
 
@@ -210,8 +254,6 @@ Request:
     "comments": "...",
     "institution": "CHOP",
     "defaultAttending": "",
-    "cardiacAutoFill": true,
-    "auto5EPathology": true,
     "showWarnings": true
   },
   "autoSubmit": false
@@ -247,20 +289,43 @@ Error envelope:
 Request:
 
 ```json
-{ "action": "submitCase", "anesthesia": "CSE" }
+{ "action": "submitCase", "caseId": "CASE-001", "anesthesia": "CSE" }
 ```
 
-Response:
+The popup sends the case ID and anesthesia selection from the fill request.
+It cancels the delayed submit if the popup data changes after filling.
+The content script checks the case ID and the required epidural or CSE
+selections before clicking Submit.
 
-```json
-{ "success": true }
-```
-
-or
+This message is answered only when the case was not accepted:
 
 ```json
 { "success": false, "errors": ["..."] }
 ```
+
+`"unconfirmed": true` is added when ACGME shows nothing for a minute. When ACGME
+takes the form it loads another page, which closes the message channel. The popup
+then sends `submitOutcome`.
+
+### `submitOutcome`
+
+Request:
+
+```json
+{ "action": "submitOutcome", "caseId": "CASE-001" }
+```
+
+The popup repeats this message until the next page answers. It gives up after a
+minute, or 3 seconds after the tab stops loading, and treats the save as
+unconfirmed.
+
+| Page                             | Response                                                       |
+| -------------------------------- | -------------------------------------------------------------- |
+| The submitted page is still open | `{ "pending": true }`                                          |
+| Success message                  | `{ "success": true }`                                          |
+| New form without errors          | `{ "success": true, "warnings": ["..."] }`                     |
+| The same case with errors        | `{ "success": false, "errors": ["..."] }`                      |
+| Anything else                    | `{ "success": false, "unconfirmed": true, "errors": ["..."] }` |
 
 ### `getAttendingOptions`
 

@@ -28,6 +28,7 @@ export const DOM = {
   totalCountBottom: "totalCountBottom",
   pendingCount: "pendingCount",
   submittedCount: "submittedCount",
+  reviewCount: "reviewCount",
   skippedCount: "skippedCount",
 
   // Form fields
@@ -123,6 +124,8 @@ export const STATUS_TYPES = {
   pending: "pending",
   submitted: "submitted",
   skipped: "skipped",
+  // Sent, but ACGME has not confirmed the save. Never sent again automatically.
+  review: "review",
 };
 
 export const ACGME_URL_PATTERN = "apps.acgme.org/ads/CaseLogs/CaseEntry";

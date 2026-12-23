@@ -4,15 +4,21 @@
 
 import { STORAGE_KEYS } from "./constants.js";
 import { State } from "./state.js";
+import { UI } from "./ui.js";
+
+const sessionKeys = [
+  STORAGE_KEYS.cases,
+  STORAGE_KEYS.currentIndex,
+  STORAGE_KEYS.caseStatuses,
+];
 
 export const Storage = {
+  writes: Promise.resolve(),
+  clearing: false,
+
   async loadState() {
     try {
-      const result = await chrome.storage.local.get([
-        STORAGE_KEYS.cases,
-        STORAGE_KEYS.currentIndex,
-        STORAGE_KEYS.caseStatuses,
-      ]);
+      const result = await chrome.storage.local.get(sessionKeys);
 
       if (result[STORAGE_KEYS.cases]?.length > 0) {
         State.cases = result[STORAGE_KEYS.cases];
@@ -27,33 +33,46 @@ export const Storage = {
       }
       return false;
     } catch (error) {
+      UI.showSection("sessionLoadError");
       console.error("Error loading state:", error);
       return false;
     }
   },
 
-  async saveState() {
-    try {
-      await chrome.storage.local.set({
-        [STORAGE_KEYS.cases]: State.cases,
-        [STORAGE_KEYS.currentIndex]: State.currentIndex,
-        [STORAGE_KEYS.caseStatuses]: State.caseStatuses,
-      });
-    } catch (error) {
-      console.error("Error saving state:", error);
-    }
+  saveState() {
+    if (this.clearing) return Promise.resolve(false);
+    const snapshot = structuredClone({
+      [STORAGE_KEYS.cases]: State.cases,
+      [STORAGE_KEYS.currentIndex]: State.currentIndex,
+      [STORAGE_KEYS.caseStatuses]: State.caseStatuses,
+    });
+    this.writes = this.writes.then(async () => {
+      try {
+        await chrome.storage.local.set(snapshot);
+        UI.hideSection("sessionSaveError");
+        UI.hideSection("sessionLoadError");
+        return true;
+      } catch (error) {
+        UI.showSection("sessionSaveError");
+        console.error("Error saving state:", error);
+        return false;
+      }
+    });
+    return this.writes;
   },
 
   async clearState() {
+    if (this.clearing) throw new Error("Session is already being cleared");
+    this.clearing = true;
     try {
-      await chrome.storage.local.remove([
-        STORAGE_KEYS.cases,
-        STORAGE_KEYS.currentIndex,
-        STORAGE_KEYS.caseStatuses,
-      ]);
+      // Do not allow a slow save to restore a cleared session.
+      await this.writes;
+      await chrome.storage.local.remove(sessionKeys);
       State.reset();
-    } catch (error) {
-      console.error("Error clearing state:", error);
+      UI.hideSection("sessionSaveError");
+      UI.hideSection("sessionLoadError");
+    } finally {
+      this.clearing = false;
     }
   },
 
@@ -68,13 +87,16 @@ export const Storage = {
       }
     } catch (error) {
       console.error("Error loading settings:", error);
+      UI.showSection("settingsLoadError");
+      const save = UI.get("saveSettingsBtn");
+      if (save) save.disabled = true;
     }
   },
 
   async saveSettings(settings) {
     try {
-      State.settings = settings;
       await chrome.storage.sync.set({ [STORAGE_KEYS.settings]: settings });
+      State.settings = settings;
     } catch (error) {
       console.error("Error saving settings:", error);
       throw error;

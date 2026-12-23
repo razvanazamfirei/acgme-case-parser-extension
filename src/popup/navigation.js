@@ -14,6 +14,7 @@ export const Navigation = {
       return;
     }
 
+    Form.saveCurrent();
     State.currentIndex = index;
     Form.populate(State.getCurrentCase());
     this.update();
@@ -47,6 +48,7 @@ export const Navigation = {
 
     this.updateJumpDropdown();
     UI.updateStats();
+    Form.updateStatusBadge();
   },
 
   updateJumpDropdown() {

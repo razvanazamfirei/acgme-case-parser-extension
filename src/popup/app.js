@@ -24,20 +24,33 @@ const beastModeStyles = {
   inactive: ["bg-red-500", "hover:bg-red-600", "border-red-500"],
 };
 
+// Sent cases whose save ACGME never confirmed.
+function reviewNotice() {
+  const ids = State.cases
+    .filter((_, i) => State.getCaseStatus(i) === STATUS_TYPES.review)
+    .map(({ caseId }) => caseId);
+  if (ids.length === 0) return "";
+  return `Check in ACGME whether these cases were saved: ${ids.join(", ")}. Press Skip for each one that is there, or Submit if it is missing.`;
+}
+
 const FileUpload = {
+  latestFile: null,
+
   async handleFile(file) {
     if (!file) {
       return;
     }
 
+    this.latestFile = file;
     const fileNameEl = UI.get(DOM.fileName);
     fileNameEl.textContent = file.name;
     fileNameEl.title = file.name;
     fileNameEl.classList.add("has-file");
 
     try {
-      const result = await Excel.parseFile(file);
-      const { cases, mappingResult } = result;
+      const { cases, mappingResult } = await Excel.parseFile(file);
+      // Another file was chosen, or the session cleared, while this one loaded.
+      if (file !== this.latestFile) return;
 
       if (cases.length === 0) {
         UI.showStatus("No valid cases found in file", "error");
@@ -50,17 +63,19 @@ const FileUpload = {
       Navigation.update();
       Storage.saveState();
 
-      // Show mapping status
-      UI.showMappingStatus(mappingResult);
-
-      const parseWarnings = mappingResult.warnings || [];
+      const parseWarnings = [...(mappingResult.warnings || [])];
+      if (mappingResult.missingOptional.length > 0)
+        parseWarnings.push(
+          `Columns not found: ${mappingResult.missingOptional.join(", ")}`,
+        );
       const warningMsg =
         parseWarnings.length > 0 ? ` Warning: ${parseWarnings.join("; ")}` : "";
       UI.showStatus(
         `Loaded ${cases.length} cases${warningMsg}`,
-        parseWarnings.length > 0 ? "info" : "success",
+        parseWarnings.length > 0 ? "warning" : "success",
       );
     } catch (error) {
+      if (file !== this.latestFile) return;
       UI.showStatus(`Error parsing file: ${error.message}`, "error");
       console.error(error);
     }
@@ -74,11 +89,13 @@ const FileUpload = {
 };
 
 const BeastMode = {
-  isActive: false,
-  shouldStop: false,
+  controller: null,
   isPaused: false,
-  currentIndex: 0,
   resumeCallback: null,
+
+  get isActive() {
+    return this.controller !== null;
+  },
 
   disableActionButtons() {
     UI.get(DOM.skipBtn).disabled = true;
@@ -102,11 +119,9 @@ const BeastMode = {
       return;
     }
 
-    // Starting fresh
-    this.isActive = true;
-    this.shouldStop = false;
-    this.isPaused = false;
-    this.currentIndex = 0;
+    // Each run keeps its own signal even if the user immediately restarts.
+    const controller = new AbortController();
+    this.controller = controller;
 
     // Update UI
     const btn = UI.get(DOM.beastModeBtn);
@@ -125,9 +140,7 @@ const BeastMode = {
       console.error("BEAST mode error:", error);
       UI.showStatus(`BEAST mode error: ${error.message}`, "error");
     } finally {
-      if (!this.isPaused) {
-        this.stop();
-      }
+      if (this.controller === controller) this.stop();
     }
   },
 
@@ -147,7 +160,7 @@ const BeastMode = {
     // The pause prompts offer a way out, so surface the control that provides it
     UI.showSection(DOM.beastModeStopBtn);
 
-    UI.showStatus(message || "BEAST mode paused", "info");
+    UI.showStatus(message || "BEAST mode paused", "warning");
   },
 
   resume() {
@@ -174,8 +187,8 @@ const BeastMode = {
   },
 
   stop() {
-    this.isActive = false;
-    this.shouldStop = true;
+    this.controller?.abort();
+    this.controller = null;
     this.isPaused = false;
 
     // A paused run is parked on this callback. It has to be settled, otherwise
@@ -204,35 +217,30 @@ const BeastMode = {
   },
 
   async processAllPending() {
-    const totalCases = State.cases.length;
+    const run = this.controller;
+    const { signal } = run;
+    const cases = State.cases;
+    const totalCases = cases.length;
+    const stopped = () => signal.aborted || State.cases !== cases;
     let processed = 0;
+    // Problems that do not prevent a submit are listed when the run ends.
+    const notes = [];
 
-    // Start from currentIndex (for resuming) or 0
-    const startIndex = this.currentIndex || 0;
-
-    const announceStop = () => {
+    const finish = (message, type) => {
+      const details = [reviewNotice(), ...notes].filter(Boolean);
       UI.showStatus(
-        `BEAST mode stopped. Processed ${processed} cases.`,
-        "info",
+        [message, ...details].join("\n"),
+        details.length > 0 ? "warning" : type,
       );
     };
-
-    for (let i = startIndex; i < totalCases; i++) {
-      this.currentIndex = i;
-
-      if (this.shouldStop) {
-        announceStop();
+    const announceStop = () => {
+      if (State.cases !== cases || (this.isActive && this.controller !== run))
         return;
-      }
+      finish(`BEAST mode stopped. Processed ${processed} cases.`, "info");
+    };
 
-      // Wait if paused
-      if (this.isPaused) {
-        await this.waitForResume();
-        if (this.shouldStop) {
-          announceStop();
-          return;
-        }
-      }
+    for (let i = 0; i < totalCases; i++) {
+      if (stopped()) return announceStop();
 
       // Skip non-pending cases
       if (State.getCaseStatus(i) !== STATUS_TYPES.pending) {
@@ -242,90 +250,87 @@ const BeastMode = {
       // Navigate to this case
       Navigation.goToCase(i);
 
-      // Wait for page to fully load before starting fill/submit process
-      await new Promise((resolve) => setTimeout(resolve, 1500)); // 1.5 second delay for page load
+      // Allow the case entry page to reload between submissions.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (stopped() || State.currentIndex !== i) return announceStop();
+      if (State.getCaseStatus(i) !== STATUS_TYPES.pending) continue;
 
-      // Validate - pause if validation fails
+      // Pause only when the case cannot be submitted as it is
       const validation = Form.validate();
       if (!validation.isValid) {
         UI.showValidation(validation);
         this.pause(
-          `BEAST mode paused at case ${i + 1}/${totalCases}. Please complete required fields (${validation.missing.join(", ")}) and click CONTINUE.`,
+          `BEAST mode paused at case ${i + 1}/${totalCases}. Missing: ${validation.missing.join(", ")}. Click CONTINUE when it is complete.`,
         );
-
-        // Wait for user to fix and continue
         await this.waitForResume();
-        if (this.shouldStop) {
-          announceStop();
-          return;
-        }
-
-        // Re-validate after user fixes
-        const revalidation = Form.validate();
-        if (!revalidation.isValid) {
-          // Still invalid, pause again
-          i--; // Retry this case
-          continue;
-        }
+        i--; // Start this case over
+        continue;
       }
 
       try {
         // Fill and submit the case
         UI.showStatus(`Processing case ${i + 1}/${totalCases}...`, "info");
 
-        const result = await ACGMEForm.fill(true);
+        const result = await ACGMEForm.fill(true, signal);
+        if (result?.submitted) {
+          processed++;
+          const details = [
+            ...(validation.review || []).map(
+              (label) => `not entered: ${label}`,
+            ),
+            ...(result.warnings || []),
+          ];
+          if (State.settings.showWarnings && details.length > 0) {
+            notes.push(
+              `Case ${i + 1} (${cases[i].caseId}): ${details.join("; ")}`,
+            );
+          }
+        }
+        if (stopped() || State.currentIndex !== i) return announceStop();
 
         if (result?.success && result?.submitted) {
-          processed++;
           UI.showStatus(
             `Case ${i + 1}/${totalCases} submitted! (${processed} total)`,
             "success",
           );
         } else {
           console.warn(`Case ${i + 1} failed to submit:`, result);
-          // Pause on submission failure
+          const errors = result?.errors?.join("; ") || "Check the ACGME form.";
           this.pause(
-            `Case ${i + 1} failed to submit. Check the ACGME form and click CONTINUE to retry or STOP to end.`,
+            result?.unconfirmed
+              ? `ACGME may not have saved case ${i + 1}/${totalCases}: ${errors} Check your ACGME case list. CONTINUE goes to the next case. Submit sends this one again.`
+              : `Case ${i + 1}/${totalCases} failed to submit: ${errors} Click CONTINUE to retry or STOP to end.`,
           );
           await this.waitForResume();
-          if (this.shouldStop) {
-            announceStop();
-            return;
-          }
-          i--; // Retry this case
+          i--; // Start this case over unless it was handled
           continue;
         }
 
         // Random delay between 0.5-1 second
         const delay = Math.random() * 500 + 500; // 500-1000ms
         await new Promise((resolve) => setTimeout(resolve, delay));
+        if (stopped()) return announceStop();
       } catch (error) {
+        if (stopped()) return announceStop();
         console.error(`Error processing case ${i + 1}:`, error);
         this.pause(
           `Error processing case ${i + 1}: ${error.message}. Click CONTINUE to retry or STOP to end.`,
         );
         await this.waitForResume();
-        if (this.shouldStop) {
-          announceStop();
-          return;
-        }
-        i--; // Retry this case
+        i--; // Start this case over
       }
     }
-
-    // Reset current index
-    this.currentIndex = 0;
 
     // Find next pending case or finish
     const nextPending = State.findNextPending(-1);
     if (nextPending === null) {
-      UI.showStatus(
-        `BEAST mode complete! Processed ${processed} cases. All done!`,
+      finish(
+        `BEAST mode complete! Processed ${processed} cases.${State.getStats().review > 0 ? "" : " All done!"}`,
         "success",
       );
     } else {
       Navigation.goToCase(nextPending);
-      UI.showStatus(
+      finish(
         `Processed ${processed} cases! ${State.getStats().pending} cases remaining.`,
         "success",
       );
@@ -344,8 +349,10 @@ const Session = {
     }
 
     try {
-      // Clear storage first
+      if (BeastMode.isActive) BeastMode.stop();
+      FileUpload.latestFile = null;
       await Storage.clearState();
+      Form.reset();
 
       // Reset the file input completely
       const fileInput = UI.get(DOM.fileInput);
@@ -430,6 +437,7 @@ const Session = {
         DOM.pendingCount,
         DOM.submittedCount,
         DOM.skippedCount,
+        DOM.reviewCount,
       ];
 
       navElements.forEach((elementId) => {
@@ -466,13 +474,7 @@ const Session = {
       // Show upload section
       UI.showSection(DOM.uploadSection);
 
-      // Clear any status messages
-      UI.hideStatus();
-
-      // Show success message after a brief delay
-      setTimeout(() => {
-        UI.showStatus("Session cleared - ready for new file", "success");
-      }, 100);
+      UI.showStatus("Session cleared - ready for new file", "success");
     } catch (error) {
       console.error("Error clearing session:", error);
       UI.showStatus("Error clearing session", "error");
@@ -485,9 +487,10 @@ const Session = {
       Navigation.showCaseView();
       Form.populate(State.getCurrentCase());
       Navigation.update();
+      const notice = reviewNotice();
       UI.showStatus(
-        `Restored ${State.cases.length} cases from previous session`,
-        "info",
+        `Restored ${State.cases.length} cases from previous session\n${notice}`.trim(),
+        notice ? "warning" : "info",
       );
     }
   },
@@ -578,34 +581,47 @@ const EventHandlers = {
       try {
         await ACGMEForm.fill(false);
       } finally {
-        UI.get(DOM.fillBtn).disabled = false;
+        UI.get(DOM.fillBtn).disabled =
+          BeastMode.isActive && !BeastMode.isPaused;
       }
     });
 
     addListener(DOM.fillSubmitBtn, "click", async () => {
       const validation = Form.validate();
 
-      // Show validation but don't block submission
       if (!validation.isValid || validation.hasWarnings) {
         UI.showValidation(validation);
-        if (!validation.isValid) {
-          UI.showStatus(
-            "Warning: Some required fields are missing. Proceeding anyway.",
-            "info",
-          );
-        }
+      }
+      if (!validation.isValid) {
+        UI.showStatus(
+          "Check the highlighted fields before submitting",
+          "error",
+        );
+        return;
       }
 
       const submitBtn = UI.get(DOM.fillSubmitBtn);
+      const original = State.getCurrentCase();
+      const status = State.getCaseStatus(State.currentIndex);
+      if (status !== STATUS_TYPES.pending) {
+        const confirmed = await UI.confirm(
+          `This case is marked "${status}". Submit it to ACGME anyway?`,
+          "Submit",
+        );
+        if (!confirmed || State.getCurrentCase() !== original) return;
+      }
+
       submitBtn.disabled = true;
       try {
         const result = await ACGMEForm.fill(true);
         if (result?.success && result?.submitted) {
-          setTimeout(() => Navigation.goToNextPending(), 1000);
+          setTimeout(() => {
+            if (!BeastMode.isActive && State.getCurrentCase() === original)
+              Navigation.goToNextPending();
+          }, 1000);
         }
       } finally {
-        // Always re-enable the button after submission attempt
-        submitBtn.disabled = false;
+        submitBtn.disabled = BeastMode.isActive && !BeastMode.isPaused;
       }
     });
 
@@ -629,7 +645,11 @@ const EventHandlers = {
     addListener(DOM.settingSubmitDelay, "input", (e) => {
       UI.get(DOM.submitDelayValue).textContent = `${e.target.value}s`;
     });
-    addListener(DOM.saveSettingsBtn, "click", () => Settings.save());
+    addListener(DOM.saveSettingsBtn, "click", async () => {
+      await Settings.save();
+      // The autofill settings change what the open case shows.
+      Form.populate(State.getCurrentCase());
+    });
     addListener(DOM.clearSessionBtn, "click", () => Session.clear());
 
     // ASA field - auto-check 5E pathology
@@ -639,27 +659,32 @@ const EventHandlers = {
 
       if (State.settings.auto5EPathology && isFiveE && !currentPathology) {
         Form.setRadioGroup("lifeThreateningPathology", "Non-Trauma");
+      } else if (
+        State.settings.auto5EPathology &&
+        !isFiveE &&
+        Form.renderedFields?.asa === "5E" &&
+        currentPathology === "Non-Trauma"
+      ) {
+        Form.setRadioGroup("lifeThreateningPathology", "");
       }
-
-      // Real-time validation
-      const validation = Form.validate();
-      UI.showValidation(validation);
     });
 
-    // Real-time validation for other required fields
-    const requiredFields = [
-      DOM.attending,
-      DOM.anesthesia,
-      DOM.procedureCategory,
-    ];
-    requiredFields.forEach((fieldId) => {
-      addListener(fieldId, "change", () => {
-        if (fieldId === DOM.anesthesia) {
-          Form.syncBlockadeSiteVisibility();
-        }
-        const validation = Form.validate();
-        UI.showValidation(validation);
-      });
+    addListener(DOM.anesthesia, "change", () =>
+      Form.syncBlockadeSiteVisibility(),
+    );
+    addListener(DOM.previewSection, "change", (event) => {
+      if (!event.target.matches("input, textarea, select")) return;
+      if (Form.saveCurrent()) Storage.saveState();
+      if (event.target.id === DOM.caseId) Navigation.updateJumpDropdown();
+      if (event.target.id === DOM.procedureCategory)
+        Form.populate(State.getCurrentCase()); // Defaults follow the category
+      UI.showValidation(Form.validate());
+    });
+    // Save typed text at once. "change" waits until the field loses focus, so
+    // closing the popup first would lose the edit.
+    addListener(DOM.previewSection, "input", (event) => {
+      if (!event.target.matches('input[type="text"], textarea')) return;
+      if (Form.saveCurrent()) Storage.saveState();
     });
 
     // Keyboard shortcuts

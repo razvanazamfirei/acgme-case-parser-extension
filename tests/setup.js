@@ -25,6 +25,7 @@ global.chrome = {
   },
   tabs: {
     query: vi.fn(),
+    get: vi.fn(async () => ({ status: "complete" })),
     sendMessage: vi.fn(),
   },
 };

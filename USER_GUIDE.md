@@ -114,15 +114,40 @@ bun run build
 
 ![Case Review](assets/screenshots/03-review.png)
 
-Validation and status messages appear in the popup.
+Your edits stay with the row when you move between cases or reopen the popup.
+Rows with the same case ID remain separate. If you edit a field during the
+submission delay, review the changes and click Submit again.
+
+Fill Form and Submit require a case ID and a valid date. For a standalone line,
+also select the catheter under Vascular Access. Anesthesia can stay blank.
+Ultrasound guidance alone does not identify the catheter.
+
+The popup lists other blank or unrecognized values, but they do not stop a
+submission. An unrecognized value is not entered in ACGME. A blank age keeps the
+age shown on the ACGME form, which starts at 12 to 65 years.
+
+On cardiac cases the popup ticks TEE and the usual lines for you. Untick any that
+do not apply. An intrathoracic case without an airway gets DLT the same way.
+
+An attending's first name does not have to match ACGME exactly, but the last name
+does. The popup shows the name it chose when the two differ. A blank name, or one
+that fits nobody or several people, uses your default attending or
+`FACULTY, FACULTY`.
+
+A case is marked `Submitted` after ACGME accepts it. If ACGME does not confirm
+the save, the case is marked `Review`. Check your ACGME case list, then press
+`Skip` if the case is there or `Submit` if it is missing. Clear `Pending only` to
+see these cases under `Jump to`.
 
 For a documented combined spinal-epidural, select `CSE (Spinal + Epidural)`.
-For a documented dural puncture epidural, select `DPE (Spinal + Epidural)`.
-Both options check Spinal and Epidural on the same case and leave the separate
-CSE box clear. Use `GA + CSE` or `GA + DPE` when the case also includes general
-anesthesia. Automatic submission stops if a required selection is missing.
-An entry labeled only `Epidural` selects Epidural alone. Verify the technique
-in the procedure record before changing it to DPE.
+The extension checks Spinal and Epidural on the same case and leaves the
+separate CSE box clear. Use `GA + CSE` when the case also includes general
+anesthesia.
+
+For a dural puncture epidural, use `Epidural` or `GA + Epidural`. Older files
+and saved sessions with a DPE label use these selections automatically.
+The extension checks the selections before submission and pauses Beast Mode
+if they do not match the case.
 
 ![Action Status](assets/screenshots/04-actions.png)
 
@@ -133,10 +158,25 @@ Use `START BEAST MODE` to auto-process all pending cases.
 Behavior:
 
 - Works through pending cases automatically
-- Pauses on validation/submission issues so you can correct and continue.
-- Supports stop/resume from the same button
+- Pauses only when a case cannot be submitted or ACGME does not confirm the save.
+  Correct the case and press `CONTINUE BEAST MODE`.
+- Lists attending matches, a blank age and values that were not entered when the
+  run ends.
+- Stop cancels cases that are still waiting to submit. A submission already
+  sent to ACGME can still finish.
+- Switching cases during the submission delay stops the batch.
+- Clicking the ACGME page or another window closes the popup and stops the batch.
+  Reopen the popup and start again. Only pending cases are sent. A case that was
+  being saved is marked `Review`.
 
 ## 9. Troubleshooting
+
+### Progress could not be saved
+
+The extension does not submit a case while Chrome cannot save your progress. The
+warning clears after Chrome saves the session successfully. If Chrome could not
+load the previous session or settings, reopen the popup before starting another
+batch.
 
 ### Popup says, “Navigate to ACGME Case Entry page first.”
 

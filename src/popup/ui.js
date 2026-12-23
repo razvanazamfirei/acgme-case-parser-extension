@@ -43,16 +43,18 @@ export const UI = {
     this.get(DOM.statusSection).classList.add("hidden");
   },
 
-  confirm(message) {
+  confirm(message, okText = "Clear") {
     return new Promise((resolve) => {
       const dialog = this.get(DOM.confirmDialog);
       const okBtn = this.get(DOM.confirmDialogOk);
       const cancelBtn = this.get(DOM.confirmDialogCancel);
       this.get(DOM.confirmDialogMessage).textContent = message;
+      okBtn.textContent = okText;
 
       const cleanup = () => {
         okBtn.removeEventListener("click", onOk);
         cancelBtn.removeEventListener("click", onCancel);
+        dialog.removeEventListener("cancel", onCancel);
         dialog.close();
       };
       const onOk = () => {
@@ -66,6 +68,7 @@ export const UI = {
 
       okBtn.addEventListener("click", onOk);
       cancelBtn.addEventListener("click", onCancel);
+      dialog.addEventListener("cancel", onCancel); // Escape
       dialog.showModal();
     });
   },
@@ -87,6 +90,7 @@ export const UI = {
     this.get(DOM.pendingCount).textContent = stats.pending.toString();
     this.get(DOM.submittedCount).textContent = stats.submitted.toString();
     this.get(DOM.skippedCount).textContent = stats.skipped.toString();
+    this.get(DOM.reviewCount).textContent = stats.review.toString();
   },
 
   capitalize(str) {
@@ -99,6 +103,11 @@ export const UI = {
 
     if (!validationResult.isValid || validationResult.hasWarnings) {
       const parts = [];
+      if (validationResult.review?.length) {
+        parts.push(
+          `Review imported values: ${validationResult.review.join(", ")}`,
+        );
+      }
       if (validationResult.missing.length > 0) {
         parts.push(`Missing required: ${validationResult.missing.join(", ")}`);
       }
@@ -142,37 +151,5 @@ export const UI = {
     document.querySelectorAll(".match-badge").forEach((badge) => {
       badge.remove();
     });
-  },
-
-  showMappingStatus(mappingResult) {
-    const {
-      totalMapped,
-      totalExpected,
-      requiredMapped,
-      requiredExpected,
-      missingRequired,
-      missingOptional,
-    } = mappingResult;
-
-    if (missingRequired.length === 0 && missingOptional.length === 0) {
-      this.showStatus(
-        `Column mapping: ${requiredMapped}/${requiredExpected} required, ${totalMapped}/${totalExpected} total`,
-        "success",
-      );
-      return;
-    }
-
-    if (missingRequired.length > 0) {
-      this.showStatus(
-        `Missing required columns: ${missingRequired.join(", ")}`,
-        "error",
-      );
-    } else {
-      const optionalList = missingOptional.join(", ");
-      this.showStatus(
-        `Mapped ${requiredMapped}/${requiredExpected} required columns. Optional missing: ${optionalList}`,
-        "info",
-      );
-    }
   },
 };

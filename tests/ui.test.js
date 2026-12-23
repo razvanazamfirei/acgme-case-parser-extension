@@ -18,6 +18,7 @@ function buildDOM() {
     <div id="pendingCount">0</div>
     <div id="submittedCount">0</div>
     <div id="skippedCount">0</div>
+    <div id="reviewCount">0</div>
     <div id="validationSummary" class="hidden">
       <span id="validationText"></span>
     </div>
@@ -128,14 +129,16 @@ describe("UI", () => {
   });
 
   describe("updateStats()", () => {
-    it("updates pending, submitted, skipped counts", () => {
-      State.setCases([{ caseId: "A" }, { caseId: "B" }, { caseId: "C" }]);
+    it("updates pending, submitted, skipped, review counts", () => {
+      State.setCases(["A", "B", "C", "D"].map((caseId) => ({ caseId })));
+      State.setCaseStatus(3, "review");
       State.setCaseStatus(0, "submitted");
       State.setCaseStatus(1, "skipped");
       UI.updateStats();
       expect(UI.get("pendingCount").textContent).toBe("1");
       expect(UI.get("submittedCount").textContent).toBe("1");
       expect(UI.get("skippedCount").textContent).toBe("1");
+      expect(UI.get("reviewCount").textContent).toBe("1");
     });
   });
 
@@ -265,44 +268,6 @@ describe("UI", () => {
     });
   });
 
-  describe("showMappingStatus()", () => {
-    it("shows success when no columns missing", () => {
-      UI.showMappingStatus({
-        totalMapped: 3,
-        totalExpected: 3,
-        requiredMapped: 2,
-        requiredExpected: 2,
-        missingRequired: [],
-        missingOptional: [],
-      });
-      expect(UI.get("statusMessage").textContent).toContain("2/2");
-    });
-
-    it("shows error when required columns missing", () => {
-      UI.showMappingStatus({
-        totalMapped: 0,
-        totalExpected: 3,
-        requiredMapped: 0,
-        requiredExpected: 2,
-        missingRequired: ["Case ID"],
-        missingOptional: [],
-      });
-      expect(UI.get("statusMessage").className).toContain("error");
-    });
-
-    it("shows info when only optional columns missing", () => {
-      UI.showMappingStatus({
-        totalMapped: 2,
-        totalExpected: 3,
-        requiredMapped: 2,
-        requiredExpected: 2,
-        missingRequired: [],
-        missingOptional: ["Airway Management"],
-      });
-      expect(UI.get("statusMessage").className).toContain("info");
-    });
-  });
-
   describe("confirm()", () => {
     it("resolves true when OK is clicked", async () => {
       const dialog = UI.get("confirmDialog");
@@ -322,6 +287,17 @@ describe("UI", () => {
 
       const promise = UI.confirm("Are you sure?");
       UI.get("confirmDialogCancel").click();
+      expect(await promise).toBe(false);
+    });
+
+    it("labels the OK button and treats Escape as Cancel", async () => {
+      const dialog = UI.get("confirmDialog");
+      dialog.showModal = vi.fn();
+      dialog.close = vi.fn();
+
+      const promise = UI.confirm("Submit it again?", "Submit");
+      expect(UI.get("confirmDialogOk").textContent).toBe("Submit");
+      dialog.dispatchEvent(new Event("cancel"));
       expect(await promise).toBe(false);
     });
   });

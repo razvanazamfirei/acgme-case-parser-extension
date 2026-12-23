@@ -46,7 +46,7 @@ export const State = {
   },
 
   getStats() {
-    const stats = { pending: 0, submitted: 0, skipped: 0 };
+    const stats = { pending: 0, submitted: 0, skipped: 0, review: 0 };
     for (let i = 0; i < this.cases.length; i++) {
       const status = this.getCaseStatus(i);
       stats[status]++;

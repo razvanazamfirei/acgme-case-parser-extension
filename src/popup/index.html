@@ -6,7 +6,7 @@
     <link rel="stylesheet" href="./popup.css" />
     <title>ACGME Case Submitter</title>
   </head>
-  <body class="w-[600px] min-h-[400px] max-h-[600px] overflow-hidden">
+  <body class="w-[600px] h-[600px] overflow-hidden">
     <div class="flex flex-col h-full">
       <!-- Header -->
       <header class="bg-white border-b px-6 py-4">
@@ -208,6 +208,12 @@
                 <span id="skippedCount">0</span>
                 skipped
               </span>
+              <span
+                class="stat review px-1.5 py-0.5 rounded font-medium"
+                title="Sent, but ACGME did not confirm the save">
+                <span id="reviewCount">0</span>
+                review
+              </span>
             </div>
           </div>
           <div class="flex items-center gap-3">
@@ -219,7 +225,7 @@
             </button>
             <div class="flex-1 text-center text-sm font-medium text-gray-700">
               <span id="currentIndex">0</span>
-              / <span id="totalCount">0</span>
+              /<span id="totalCount">0</span>
             </div>
             <button
               type="button"
@@ -287,7 +293,7 @@
                   </svg>
                   <span class="tooltip-text">
                     ACGME age categories: a=&lt;3mo, b=3mo-3yr, c=3-12yr,
-                    d=12-65yr, e=≥65yr\
+                    d=12-65yr, e=≥65yr
                   </span>
                 </span>
               </label>
@@ -309,6 +315,7 @@
                 <option value="3">3</option>
                 <option value="4">4</option>
                 <option value="5">5</option>
+                <option value="6">6</option>
                 <option value="1E">1E</option>
                 <option value="2E">2E</option>
                 <option value="3E">3E</option>
@@ -328,8 +335,7 @@
                 <option value="Epidural">Epidural</option>
                 <option value="CSE">CSE (Spinal + Epidural)</option>
                 <option value="GA; CSE">GA + CSE (Spinal + Epidural)</option>
-                <option value="DPE">DPE (Spinal + Epidural)</option>
-                <option value="GA; DPE">GA + DPE (Spinal + Epidural)</option>
+                <option value="GA; Epidural">GA + Epidural</option>
                 <option value="PNB Single">PNB Single</option>
                 <option value="PNB Continuous">PNB Continuous</option>
               </select>
@@ -357,11 +363,11 @@
                       stroke-width="2"
                       stroke-linecap="round" />
                   </svg>
-                  <span class="tooltip-text"
-                    >Major ACGME procedure types. CPB=Cardiopulmonary Bypass.
+                  <span class="tooltip-text">
+                    Major ACGME procedure types. CPB=Cardiopulmonary Bypass.
                     Open vs endovascular approach matters for vascular/cerebral
-                    cases.</span
-                  >
+                    cases.
+                  </span>
                 </span>
               </label>
               <select id="procedureCategory" class="text-sm">
@@ -710,7 +716,7 @@
                     name="monitoring"
                     value="Neuromonitoring"
                     class="rounded" />
-                  <span>Neuro</span>
+                  <span>Electrophysiologic</span>
                 </label>
                 <label class="checkbox-label">
                   <input
@@ -747,10 +753,10 @@
                       stroke-width="2"
                       stroke-linecap="round" />
                   </svg>
-                  <span class="tooltip-text"
-                    >Anticipated: known difficulty. Unanticipated: unexpected
-                    difficulty during procedure. None: standard airway.</span
-                  >
+                  <span class="tooltip-text">
+                    Anticipated: known difficulty. Unanticipated: unexpected
+                    difficulty during procedure. None: standard airway.
+                  </span>
                 </span>
               </span>
               <div class="space-y-1.5 mt-1">
@@ -826,7 +832,7 @@
             </button>
             <div class="flex-1 text-center text-sm font-medium text-gray-700">
               <span id="currentIndexBottom">0</span>
-              / <span id="totalCountBottom">0</span>
+              /<span id="totalCountBottom">0</span>
             </div>
             <button
               type="button"
@@ -901,6 +907,24 @@
         </div>
       </div>
       <!-- Status Message -->
+      <p
+        id="sessionLoadError"
+        role="alert"
+        class="hidden px-6 py-2 text-sm text-red-700">
+        Could not load your session. Reopen the popup before replacing it.
+      </p>
+      <p
+        id="sessionSaveError"
+        role="alert"
+        class="hidden px-6 py-2 text-sm text-red-700">
+        Progress could not be saved. Check ACGME before retrying any cases.
+      </p>
+      <p
+        id="settingsLoadError"
+        role="alert"
+        class="hidden px-6 py-2 text-sm text-red-700">
+        Could not load settings. Defaults are in use. Reopen the popup to retry.
+      </p>
       <div id="statusSection" class="hidden border-t px-6 py-3">
         <div id="statusMessage" class="text-sm"></div>
       </div>

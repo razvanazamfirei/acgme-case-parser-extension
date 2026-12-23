@@ -22,6 +22,7 @@ function buildNavDOM() {
     <div id="pendingCount">0</div>
     <div id="submittedCount">0</div>
     <div id="skippedCount">0</div>
+    <div id="reviewCount">0</div>
     <!-- Form fields needed by Form.populate -->
     <input type="text" id="caseId" value="" />
     <input type="text" id="date" value="" />
