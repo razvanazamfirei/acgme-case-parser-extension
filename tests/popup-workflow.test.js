@@ -31,7 +31,7 @@ beforeEach(() => {
   ]);
   chrome.tabs.sendMessage.mockImplementation((_id, msg, respond) => {
     if (msg.action === "fillCase")
-      respond({ success: true, result: { success: true } });
+      respond({ success: true, result: { fillId: "fill-1", success: true } });
     else respond({ success: true });
   });
 });
@@ -43,6 +43,7 @@ afterEach(() => {
 });
 
 it("uses one toolbar popup and retains the technique from an older session", async () => {
+  expect(manifest.minimum_chrome_version).toBe("116");
   expect(manifest.background).toBeUndefined();
   expect(document.querySelector('#anesthesia option[value*="DPE"]')).toBeNull();
   State.cases[0].anesthesia = "GA; DPE";
@@ -125,7 +126,10 @@ it("credits only the original row if navigation follows the submit click", async
   Navigation.goToCase(0);
   chrome.tabs.sendMessage.mockImplementation((_id, msg, respond) => {
     if (msg.action === "fillCase")
-      return respond({ success: true, result: { success: true } });
+      return respond({
+        success: true,
+        result: { fillId: "fill-1", success: true },
+      });
     Navigation.goToCase(1);
     respond({ success: true });
   });
@@ -252,6 +256,7 @@ it("rejects ultrasound guidance alone on a standalone line and resumes with the 
   expect(actions()).toEqual(["fillCase", "submitCase"]);
   expect(chrome.tabs.sendMessage.mock.calls[0][1].data).toMatchObject({
     anesthesia: "",
+    isStandaloneLine: true,
     vascularAccess: "Arterial Catheter; Ultrasound Guided",
   });
 });
@@ -340,7 +345,10 @@ const sent = () =>
 const page = (submitAnswer, fillResult = {}) =>
   chrome.tabs.sendMessage.mockImplementation((_id, msg, respond) =>
     msg.action === "fillCase"
-      ? respond({ success: true, result: { success: true, ...fillResult } })
+      ? respond({
+          success: true,
+          result: { fillId: "fill-1", success: true, ...fillResult },
+        })
       : respond(submitAnswer()),
   );
 const settle = async (run) => {
@@ -503,7 +511,10 @@ it("does not pause for a wrong attending, a blank age or an unknown value", asyn
   chrome.tabs.sendMessage.mockImplementation((_id, msg, respond) => {
     if (msg.action !== "fillCase") return respond({ success: true });
     const warnings = fills++ === 0 ? ["used FACULTY, FACULTY"] : [];
-    respond({ success: true, result: { success: true, warnings } });
+    respond({
+      success: true,
+      result: { fillId: "fill-1", success: true, warnings },
+    });
   });
   const pause = vi.spyOn(BeastMode, "pause");
   await settle(BeastMode.start());
@@ -513,7 +524,7 @@ it("does not pause for a wrong attending, a blank age or an unknown value", asyn
   expect(status()).toContain("Case 1 (C0): used FACULTY, FACULTY");
   expect(status()).toMatch(/Case 2 \(C1\): not entered: .*Mystery/);
   expect(status()).not.toContain("Case 3");
-  expect(byId("statusSection").classList.contains("hidden")).toBe(false);
+  expect(byId("statusSection").classList.contains("sr-only")).toBe(false);
 });
 
 it("leaves the notes out when warnings are turned off", async () => {
@@ -539,7 +550,7 @@ it("pauses on an unconfirmed save, goes on without resending, and lists it at th
   byId("beastModeBtn").click();
   await settle(run);
   expect(sent().slice(2)).toEqual(["fillCase:C1", "submitCase:C1"]);
-  expect(status()).toContain("whether these cases were saved: C0");
+  expect(status()).toContain("Row 1 · C0");
   expect(status()).not.toContain("All done!");
 });
 
@@ -547,7 +558,7 @@ it("does not submit a paused case twice when CONTINUE follows a manual submit", 
   openValid({ date: "" });
   chrome.tabs.sendMessage.mockImplementation((_id, msg, respond) => {
     if (msg.action === "fillCase")
-      respond({ success: true, result: { success: true } });
+      respond({ success: true, result: { fillId: "fill-1", success: true } });
     else setTimeout(() => respond({ success: true }), 5000);
   });
   const run = BeastMode.start();
@@ -555,6 +566,10 @@ it("does not submit a paused case twice when CONTINUE follows a manual submit", 
   change("#date", "2024-01-15");
   byId("fillSubmitBtn").click();
   await vi.advanceTimersByTimeAsync(100);
+  expect(byId("beastModeBtn").disabled).toBe(true);
+  byId("beastModeBtn").click();
+  await vi.advanceTimersByTimeAsync(5600);
+  expect(BeastMode.isPaused).toBe(true);
   byId("beastModeBtn").click();
   await settle(run);
   expect(sent().filter((m) => m.startsWith("submit"))).toHaveLength(1);
@@ -565,7 +580,7 @@ it("counts a case whose answer arrives after STOP", async () => {
   openValid({}, {});
   chrome.tabs.sendMessage.mockImplementation((_id, msg, respond) => {
     if (msg.action === "fillCase")
-      respond({ success: true, result: { success: true } });
+      respond({ success: true, result: { fillId: "fill-1", success: true } });
     else setTimeout(() => respond({ success: true }), 5000);
   });
   const run = BeastMode.start();
@@ -595,6 +610,22 @@ it("asks before it submits a case that is not pending", async () => {
   expect(sent()).toEqual(["fillCase:C0", "submitCase:C0"]);
 });
 
+it("identifies outstanding rows with the same ID after the final Skip", () => {
+  openValid(
+    { caseId: "A" },
+    { caseId: "A", date: "3/4/2025" },
+    { caseId: "A", date: "4/5/2025" },
+  );
+  State.setCaseStatus(1, "review");
+  State.setCaseStatus(2, "review");
+  byId("skipBtn").click();
+  expect(status()).toContain("2 cases still need review");
+  expect(status()).toContain("Row 2 · A · 3/4/2025");
+  expect(status()).toContain("Row 3 · A · 4/5/2025");
+  expect(status()).toContain("Pending only");
+  expect(status()).not.toContain("All cases have been processed");
+});
+
 it("names unconfirmed cases when the popup is opened again", async () => {
   chrome.storage.local.get.mockResolvedValueOnce({
     [STORAGE_KEYS.cases]: [{ caseId: "C0" }, { caseId: "C1" }],
@@ -602,8 +633,8 @@ it("names unconfirmed cases when the popup is opened again", async () => {
   });
   await Session.restore();
   await vi.runAllTimersAsync();
-  expect(status()).toContain("whether these cases were saved: C0.");
-  expect(byId("statusSection").classList.contains("hidden")).toBe(false);
+  expect(status()).toContain("Row 1 · C0");
+  expect(byId("statusSection").classList.contains("sr-only")).toBe(false);
   expect(byId("reviewCount").textContent).toBe("1");
 });
 
@@ -760,4 +791,162 @@ it("saves typed text before the field loses focus", async () => {
   expect(
     JSON.stringify(chrome.storage.local.set.mock.calls.at(-1)[0]),
   ).toContain("TYPED");
+});
+
+it("exposes live status messages in the toolbar popup", () => {
+  expect(byId("statusMessage").closest(".hidden, [hidden]")).toBeNull();
+  expect(byId("statusMessage").getAttribute("role")).toBe("status");
+  expect(byId("statusMessage").getAttribute("aria-live")).toBe("polite");
+});
+
+it("cannot replace a waiting submit by filling a second row with the same ID", async () => {
+  openValid(
+    { comments: "FIRST" },
+    { caseId: "C0", date: "1/5/2026", comments: "SECOND", anesthesia: "MAC" },
+  );
+  byId("fillSubmitBtn").click();
+  await vi.advanceTimersByTimeAsync(100);
+  for (const id of [
+    "nextBtn",
+    "nextBtnBottom",
+    "caseJump",
+    "caseId",
+    "comments",
+    "fillBtn",
+    "skipBtn",
+    "beastModeBtn",
+    "clearSessionBtn",
+  ]) {
+    expect(byId(id).disabled, id).toBe(true);
+  }
+  byId("nextBtn").click();
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+  );
+  byId("fillBtn").click();
+  expect((await ACGMEForm.fill(false)).success).toBe(false);
+  expect(State.currentIndex).toBe(0);
+  await vi.advanceTimersByTimeAsync(600);
+  expect(actions()).toEqual(["fillCase", "submitCase"]);
+  expect(chrome.tabs.sendMessage.mock.calls[0][1].data.comments).toBe("FIRST");
+  expect(State.getCaseStatus(1)).toBe("pending");
+  expect(byId("caseId").disabled).toBe(false);
+  expect(byId("nextBtn").disabled).toBe(false);
+});
+
+it("invalidates the delayed submit even after returning to the original row", async () => {
+  openValid({}, { caseId: "C0" });
+  const operation = ACGMEForm.fill(true);
+  await vi.advanceTimersByTimeAsync(100);
+  Navigation.goToCase(1);
+  Navigation.goToCase(0);
+  await settle(operation);
+  expect(actions()).toEqual(["fillCase"]);
+  expect(State.getCaseStatus(0)).toBe("pending");
+});
+
+it("rechecks the case after a slow Review write", async () => {
+  openValid({});
+  await Storage.writes;
+  const gate = Promise.withResolvers();
+  chrome.storage.local.set.mockReturnValueOnce(gate.promise);
+  const operation = ACGMEForm.fill(true);
+  await vi.advanceTimersByTimeAsync(600);
+  expect(State.getCaseStatus(0)).toBe("review");
+  change("#date", "1/1/2025");
+  gate.resolve();
+  await settle(operation);
+  expect(actions()).toEqual(["fillCase"]);
+  expect(State.getCaseStatus(0)).toBe("pending");
+  expect(status()).toContain("Case changed");
+  expect(
+    chrome.storage.local.set.mock.calls.at(-1)[0][STORAGE_KEYS.caseStatuses][0],
+  ).toBe("pending");
+});
+
+it("stores a correction with its retry after an interrupted delay", async () => {
+  openValid({});
+  const first = ACGMEForm.fill(true);
+  await vi.advanceTimersByTimeAsync(100);
+  change("#caseId", "B");
+  await settle(first);
+  expect(actions()).toEqual(["fillCase"]);
+  await settle(ACGMEForm.fill(true));
+  expect(sent().at(-1)).toBe("submitCase:B");
+  const saved = chrome.storage.local.set.mock.calls.at(-1)[0];
+  expect(saved[STORAGE_KEYS.cases][0].caseId).toBe("B");
+  expect(saved[STORAGE_KEYS.caseStatuses][0]).toBe("submitted");
+});
+
+it("keeps the submitted row unchanged through the final storage write", async () => {
+  openValid({}, {});
+  await Storage.writes;
+  const gate = Promise.withResolvers();
+  chrome.storage.local.set
+    .mockResolvedValueOnce(undefined)
+    .mockReturnValueOnce(gate.promise);
+  byId("fillSubmitBtn").click();
+  await vi.advanceTimersByTimeAsync(600);
+  expect(State.getCaseStatus(0)).toBe("submitted");
+  change("#caseId", "B");
+  gate.resolve();
+  await vi.runAllTimersAsync();
+  expect(State.currentIndex).toBe(1);
+  expect(State.cases[0].caseId).toBe("C0");
+});
+
+it("restores Pending on Stop while the Review write is in progress", async () => {
+  openValid({});
+  await Storage.writes;
+  const gate = Promise.withResolvers();
+  chrome.storage.local.set
+    .mockResolvedValueOnce(undefined)
+    .mockReturnValueOnce(gate.promise);
+  const run = BeastMode.start();
+  await vi.advanceTimersByTimeAsync(2100);
+  expect(State.getCaseStatus(0)).toBe("review");
+  byId("beastModeBtn").click();
+  expect(byId("fillSubmitBtn").disabled).toBe(true);
+  gate.resolve();
+  await settle(run);
+  expect(actions()).toEqual(["fillCase"]);
+  expect(State.getCaseStatus(0)).toBe("pending");
+  expect(byId("fillSubmitBtn").disabled).toBe(false);
+});
+
+it("does not persist a queued edit under an in-flight confirmation", async () => {
+  openValid({});
+  let answer;
+  chrome.tabs.sendMessage.mockImplementation((_id, msg, respond) => {
+    if (msg.action === "fillCase")
+      respond({ success: true, result: { success: true, fillId: "fill-1" } });
+    else answer = respond;
+  });
+  const operation = ACGMEForm.fill(true);
+  await vi.advanceTimersByTimeAsync(600);
+  expect(byId("caseId").disabled).toBe(true);
+  change("#caseId", "REPLACEMENT");
+  answer({ success: true });
+  await settle(operation);
+  expect(Form.getData().caseId).toBe("C0");
+  const saved = chrome.storage.local.set.mock.calls.at(-1)[0];
+  expect(saved[STORAGE_KEYS.cases][0].caseId).toBe("C0");
+  expect(saved[STORAGE_KEYS.caseStatuses][0]).toBe("submitted");
+});
+
+it("only clears automatic pathology when changing away from 5E", () => {
+  State.settings.auto5EPathology = true;
+  openValid({ asa: "4" }, { asa: "5E" });
+  change("#asa", "5E");
+  expect(Form.getData().lifeThreateningPathology).toBe("Non-Trauma");
+  expect(State.cases[0]).not.toHaveProperty("lifeThreateningPathology");
+  change("#asa", "4");
+  expect(Form.getData().lifeThreateningPathology).toBe("");
+  Navigation.goToCase(1);
+  change('[name="lifeThreateningPathology"][value="Trauma"]', true);
+  change('[name="lifeThreateningPathology"][value="Non-Trauma"]', true);
+  Navigation.goToCase(0);
+  Navigation.goToCase(1);
+  change("#asa", "4");
+  expect(Form.getData().lifeThreateningPathology).toBe("Non-Trauma");
 });

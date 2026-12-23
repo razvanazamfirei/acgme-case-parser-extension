@@ -41,8 +41,10 @@ Content script performs DOM mapping/filling on ACGME pages.
 3. `state.js` stores cases and status
 4. User clicks Fill or Submit
 5. `acgme.js` sends case payload to `content.js`
-6. `content.js` fills ACGME form and returns result
-7. Popup updates status and persists progress
+6. `content.js` verifies the form and returns a unique ID for a successful fill
+7. For Submit, the popup persists Review, rechecks the row and sends the fill ID
+8. The content script rechecks the form, clicks Submit and reports validation errors
+9. After navigation the popup asks the new page for the save outcome and persists it
 
 ## Runtime Interface
 
@@ -61,6 +63,8 @@ For strict parser-input and messaging contracts, see:
 
 ## Reliability Rules
 
-- Fill result must be successful before enabling Submit.
-- Submit result must be successful before marking the case as submitted.
-- Unknown or partial matches generate warnings instead of hard failures.
+- Only the latest verified fill on the same new-case form can submit.
+- A visible save confirmation is required to mark a case Submitted. An uncertain
+  result leaves it in Review and pauses Beast Mode.
+- An omitted optional field can generate a warning. A requested selection that
+  cannot be applied blocks submission.

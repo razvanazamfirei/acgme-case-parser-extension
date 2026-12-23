@@ -233,99 +233,108 @@ is known.
 
 ### `fillCase`
 
-Request:
+The popup sends the displayed selections after validation. Only a new case form
+on the `New` or `Insert` route with an explicit same-origin POST to the Case
+Entry `Insert` path is eligible.
 
 ```json
 {
   "action": "fillCase",
   "data": {
-    "caseId": "...",
-    "date": "...",
-    "attending": "...",
-    "ageCategory": "...",
-    "asa": "...",
-    "anesthesia": "...",
-    "airway": "...",
-    "procedureCategory": "...",
-    "vascularAccess": "...",
-    "monitoring": "...",
+    "caseId": "CASE-001",
+    "date": "1/15/2024",
+    "attending": "TEST, ONE",
+    "ageCategory": "d",
+    "asa": "2",
+    "anesthesia": "CSE",
+    "neuraxialBlockadeSite": "Lumbar",
+    "peripheralNerveBlockadeSite": "",
+    "airway": "",
+    "procedureCategory": "",
+    "vascularAccess": "",
+    "isStandaloneLine": false,
+    "monitoring": "",
     "difficultAirway": "",
     "lifeThreateningPathology": "",
-    "comments": "...",
+    "comments": "",
     "institution": "CHOP",
     "defaultAttending": "",
     "showWarnings": true
-  },
-  "autoSubmit": false
+  }
 }
 ```
 
-Response success envelope:
+Every fill invalidates the previous fill ID, including a failed attempt.
+The outer `success` indicates whether the handler ran. Only a successful
+`result` includes an opaque, single-use `fillId`.
 
 ```json
 {
   "success": true,
   "result": {
     "success": true,
-    "filled": ["field tokens..."],
-    "warnings": ["..."],
-    "errors": ["..."],
-    "submitted": false
+    "fillId": "<opaque ID>",
+    "filled": [
+      "caseId",
+      "date",
+      "institution",
+      "attending",
+      "age",
+      "asa",
+      "anesthesia",
+      "neuraxialBlockadeSite:Lumbar"
+    ],
+    "warnings": [],
+    "errors": []
   }
 }
 ```
 
-Error envelope:
-
-```json
-{
-  "success": false,
-  "errors": ["..."]
-}
-```
+A failed fill returns `result.success: false` and a list of errors. Handler
+exceptions return `{ "success": false, "errors": ["..."] }` directly.
+A missing ID or date, an uncleared procedure, or a failed requested selection
+blocks submission even with warnings off. A standalone line must include a
+catheter. Ultrasound guidance alone is insufficient.
 
 ### `submitCase`
 
-Request:
-
 ```json
-{ "action": "submitCase", "caseId": "CASE-001", "anesthesia": "CSE" }
+{
+  "action": "submitCase",
+  "fillId": "<opaque ID>",
+  "caseId": "CASE-001",
+  "date": "1/15/2024",
+  "anesthesia": "CSE"
+}
 ```
 
-The popup sends the case ID and anesthesia selection from the fill request.
-It cancels the delayed submit if the popup data changes after filling.
-The content script checks the case ID and the required epidural or CSE
-selections before clicking Submit.
+The popup allows one operation at a time. It checks for row and value changes
+after the delay and again after saving Review. The content script requires
+the last successful fill on the same form. It rechecks the destination,
+editable case ID and date, supplied values and procedure selections immediately
+before clicking. Date comparison allows zero padding.
 
-This message is answered only when the case was not accepted:
-
-```json
-{ "success": false, "errors": ["..."] }
-```
-
-`"unconfirmed": true` is added when ACGME shows nothing for a minute. When ACGME
-takes the form it loads another page, which closes the message channel. The popup
-then sends `submitOutcome`.
+A rejected request or visible validation failure returns
+`{ "success": false, "errors": ["..."] }`. A timeout or exception after the
+click adds `"unconfirmed": true`. Navigation closes the message channel and
+the popup asks the next page for the outcome.
 
 ### `submitOutcome`
-
-Request:
 
 ```json
 { "action": "submitOutcome", "caseId": "CASE-001" }
 ```
 
-The popup repeats this message until the next page answers. It gives up after a
-minute, or 3 seconds after the tab stops loading, and treats the save as
-unconfirmed.
+The popup polls for up to one minute, or three seconds after the tab stops
+loading. A timeout, a blank form alone, another case ID or conflicting messages
+leave the row in Review and pause Beast Mode.
 
-| Page                             | Response                                                       |
-| -------------------------------- | -------------------------------------------------------------- |
-| The submitted page is still open | `{ "pending": true }`                                          |
-| Success message                  | `{ "success": true }`                                          |
-| New form without errors          | `{ "success": true, "warnings": ["..."] }`                     |
-| The same case with errors        | `{ "success": false, "errors": ["..."] }`                      |
-| Anything else                    | `{ "success": false, "unconfirmed": true, "errors": ["..."] }` |
+| Page state                                                                                   | Response                                                       |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| The submitted page is still open                                                             | `{ "pending": true }`                                          |
+| New-case form with a visible save confirmation, no visible errors and a blank or matching ID | `{ "success": true }`                                          |
+| The same ID with visible errors and no confirmation                                          | `{ "success": false, "errors": ["..."] }`                      |
+| Anything else                                                                                | `{ "success": false, "unconfirmed": true, "errors": ["..."] }` |
 
 ### `getAttendingOptions`
 

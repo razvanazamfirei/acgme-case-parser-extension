@@ -67,7 +67,8 @@ export const Storage = {
     try {
       // Do not allow a slow save to restore a cleared session.
       await this.writes;
-      await chrome.storage.local.remove(sessionKeys);
+      // Older releases kept case IDs, dates and recent record keys here.
+      await chrome.storage.local.remove([...sessionKeys, "acgme_caseAttempts"]);
       State.reset();
       UI.hideSection("sessionSaveError");
       UI.hideSection("sessionLoadError");

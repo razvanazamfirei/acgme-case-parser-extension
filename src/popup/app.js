@@ -24,15 +24,6 @@ const beastModeStyles = {
   inactive: ["bg-red-500", "hover:bg-red-600", "border-red-500"],
 };
 
-// Sent cases whose save ACGME never confirmed.
-function reviewNotice() {
-  const ids = State.cases
-    .filter((_, i) => State.getCaseStatus(i) === STATUS_TYPES.review)
-    .map(({ caseId }) => caseId);
-  if (ids.length === 0) return "";
-  return `Check in ACGME whether these cases were saved: ${ids.join(", ")}. Press Skip for each one that is there, or Submit if it is missing.`;
-}
-
 const FileUpload = {
   latestFile: null,
 
@@ -203,8 +194,11 @@ const BeastMode = {
     btn.classList.add(...beastModeStyles.inactive);
     text.textContent = "START BEAST MODE";
 
-    // Re-enable action buttons
-    this.enableActionButtons();
+    const enableWhenIdle = () => {
+      if (!this.isActive) this.enableActionButtons();
+    };
+    if (State.operation) State.operation.then(enableWhenIdle, enableWhenIdle);
+    else enableWhenIdle();
     UI.hideSection(DOM.beastModeStopBtn);
 
     pendingResume?.();
@@ -227,7 +221,7 @@ const BeastMode = {
     const notes = [];
 
     const finish = (message, type) => {
-      const details = [reviewNotice(), ...notes].filter(Boolean);
+      const details = [UI.reviewNotice(), ...notes].filter(Boolean);
       UI.showStatus(
         [message, ...details].join("\n"),
         details.length > 0 ? "warning" : type,
@@ -239,6 +233,8 @@ const BeastMode = {
       finish(`BEAST mode stopped. Processed ${processed} cases.`, "info");
     };
 
+    // A stopped run may still be saving its last result.
+    if (State.operation) await State.operation;
     for (let i = 0; i < totalCases; i++) {
       if (stopped()) return announceStop();
 
@@ -487,7 +483,7 @@ const Session = {
       Navigation.showCaseView();
       Form.populate(State.getCurrentCase());
       Navigation.update();
-      const notice = reviewNotice();
+      const notice = UI.reviewNotice();
       UI.showStatus(
         `Restored ${State.cases.length} cases from previous session\n${notice}`.trim(),
         notice ? "warning" : "info",
@@ -556,6 +552,7 @@ const EventHandlers = {
 
     // Actions
     addListener(DOM.skipBtn, "click", () => {
+      if (State.operation) return;
       State.setCaseStatus(State.currentIndex, STATUS_TYPES.skipped);
       Navigation.update();
       Storage.saveState();
@@ -616,7 +613,11 @@ const EventHandlers = {
         const result = await ACGMEForm.fill(true);
         if (result?.success && result?.submitted) {
           setTimeout(() => {
-            if (!BeastMode.isActive && State.getCurrentCase() === original)
+            if (
+              !State.operation &&
+              !BeastMode.isActive &&
+              State.getCurrentCase() === original
+            )
               Navigation.goToNextPending();
           }, 1000);
         }
@@ -657,6 +658,10 @@ const EventHandlers = {
       const isFiveE = e.target.value === "5E";
       const currentPathology = Form.getRadioGroup("lifeThreateningPathology");
 
+      const row = State.getCurrentCase();
+      // Only radio edits own this field. An ASA-derived value stays derived
+      // across navigation and must never overwrite an explicit choice.
+      if (row && Object.hasOwn(row, "lifeThreateningPathology")) return;
       if (State.settings.auto5EPathology && isFiveE && !currentPathology) {
         Form.setRadioGroup("lifeThreateningPathology", "Non-Trauma");
       } else if (
@@ -666,6 +671,11 @@ const EventHandlers = {
         currentPathology === "Non-Trauma"
       ) {
         Form.setRadioGroup("lifeThreateningPathology", "");
+      }
+      if (Form.renderedFields) {
+        Form.renderedFields.lifeThreateningPathology = Form.getRadioGroup(
+          "lifeThreateningPathology",
+        );
       }
     });
 
@@ -689,7 +699,7 @@ const EventHandlers = {
 
     // Keyboard shortcuts
     document.addEventListener("keydown", (e) => {
-      if (State.cases.length === 0) {
+      if (State.operation || State.cases.length === 0) {
         return;
       }
 

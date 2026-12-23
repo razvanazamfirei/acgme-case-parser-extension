@@ -925,8 +925,12 @@
         class="hidden px-6 py-2 text-sm text-red-700">
         Could not load settings. Defaults are in use. Reopen the popup to retry.
       </p>
-      <div id="statusSection" class="hidden border-t px-6 py-3">
-        <div id="statusMessage" class="text-sm"></div>
+      <div id="statusSection" class="sr-only border-t px-6 py-3">
+        <div
+          id="statusMessage"
+          class="text-sm"
+          role="status"
+          aria-live="polite"></div>
       </div>
       <footer class="border-t px-6 py-2 bg-gray-50">
         <p id="appVersion" class="text-xs text-gray-500 text-center">v-</p>

@@ -17,6 +17,7 @@ describe.skipIf(!existsSync(targetPath))(
   "target.html fillCase integration",
   () => {
     beforeEach(() => {
+      history.replaceState({}, "", "/ads/CaseLogs/CaseEntry/New");
       const html = readFileSync(targetPath, "utf8");
       document.documentElement.innerHTML = html;
     });
@@ -40,7 +41,11 @@ describe.skipIf(!existsSync(targetPath))(
     ])(
       "fills only the expected techniques for %s on the ACGME snapshot",
       (anesthesia, ga, spinal, epidural) => {
-        const result = fillCase({ anesthesia });
+        const result = fillCase({
+          caseId: "VERIFY-001",
+          date: "5/17/2026",
+          anesthesia,
+        });
         expect(result.success).toBe(true);
         expect(document.getElementById("1256331").checked).toBe(spinal);
         expect(document.getElementById("1256332").checked).toBe(epidural);
@@ -53,12 +58,17 @@ describe.skipIf(!existsSync(targetPath))(
     it("refuses the form when it saves over an existing case", () => {
       const { form } = document.getElementById(getFieldId("caseId"));
       form.setAttribute("action", "/ads/CaseLogs/CaseEntry/Edit/1");
-      expect(fillCase({ anesthesia: "GA" }).success).toBe(false);
+      expect(
+        fillCase({ caseId: "VERIFY-001", date: "5/17/2026", anesthesia: "GA" })
+          .success,
+      ).toBe(false);
       expect(document.getElementById("1256330").checked).toBe(false);
     });
 
     it("fills the mapped selections and clears them between cases", () => {
       fillCase({
+        caseId: "VERIFY-001",
+        date: "5/17/2026",
         asa: "6",
         airway: "LMA",
         vascularAccess: "PA Catheter",
@@ -76,7 +86,12 @@ describe.skipIf(!existsSync(targetPath))(
       ];
       for (const id of ids)
         expect(document.getElementById(id).checked).toBe(true);
-      fillCase({ anesthesia: "GA", airway: "Double Lumen Tube" });
+      fillCase({
+        caseId: "VERIFY-001",
+        date: "5/17/2026",
+        anesthesia: "GA",
+        airway: "Double Lumen Tube",
+      });
       for (const id of ids)
         expect(document.getElementById(id).checked).toBe(false);
       expect(document.getElementById("1256336").checked).toBe(true);

@@ -2,7 +2,7 @@
  * UI utilities and helpers
  */
 
-import { DOM } from "./constants.js";
+import { DOM, STATUS_TYPES } from "./constants.js";
 import { State } from "./state.js";
 
 export const UI = {
@@ -12,11 +12,44 @@ export const UI = {
     return document.getElementById(id);
   },
 
+  // Keep Stop available during an automatic submit. Restore only controls
+  // we disabled here, since a batch or a storage failure may own other locks.
+  lockCaseControls(batch) {
+    const controls = document.querySelectorAll(
+      "#navSection :is(input, select, button), #previewSection :is(input, select, textarea, button), #clearSessionBtn, #saveSettingsBtn",
+    );
+    const locked = [...controls].filter(
+      (el) => !el.disabled && !(batch && el.id === DOM.beastModeBtn),
+    );
+    for (const el of locked) el.disabled = true;
+    return () => {
+      for (const el of locked) el.disabled = false;
+    };
+  },
+
+  reviewNotice() {
+    const rows = [];
+    State.cases.forEach(({ caseId, date }, index) => {
+      if (State.getCaseStatus(index) === STATUS_TYPES.review)
+        rows.push(`Row ${index + 1} · ${caseId}${date ? ` · ${date}` : ""}`);
+    });
+    if (!rows.length) return "";
+    const count =
+      rows.length === 1
+        ? "1 case still needs"
+        : `${rows.length} cases still need`;
+    return [
+      `${count} review. Clear “Pending only” to see all rows under “Jump to”.`,
+      ...rows,
+      "Check your ACGME case list. Press Skip for each case that is there, or Submit if it is missing.",
+    ].join("\n");
+  },
+
   showStatus(msg, type = "info") {
     const section = this.get(DOM.statusSection);
     const message = this.get(DOM.statusMessage);
 
-    section.classList.remove("hidden");
+    section.classList.remove("sr-only");
     message.className = `status-message ${type}`;
     message.textContent = msg;
 
@@ -30,7 +63,7 @@ export const UI = {
     if (type === "success" || type === "info") {
       this.autoHideTimer = setTimeout(() => {
         this.autoHideTimer = null;
-        section.classList.add("hidden");
+        section.classList.add("sr-only");
       }, 3000);
     }
   },
@@ -40,7 +73,8 @@ export const UI = {
       clearTimeout(this.autoHideTimer);
       this.autoHideTimer = null;
     }
-    this.get(DOM.statusSection).classList.add("hidden");
+    this.get(DOM.statusSection).classList.add("sr-only");
+    this.get(DOM.statusMessage).textContent = "";
   },
 
   confirm(message, okText = "Clear") {

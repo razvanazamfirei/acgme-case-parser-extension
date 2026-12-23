@@ -144,9 +144,30 @@ describe("Storage", () => {
         STORAGE_KEYS.cases,
         STORAGE_KEYS.currentIndex,
         STORAGE_KEYS.caseStatuses,
+        "acgme_caseAttempts",
       ]);
       expect(State.cases).toEqual([]);
       expect(State.currentIndex).toBe(0);
+    });
+
+    it("discards legacy recovery details only on explicit clear and keeps settings", async () => {
+      const local = {
+        acgme_caseAttempts: [{ caseId: "A", date: "3/4/2025" }],
+        [STORAGE_KEYS.cases]: [{ caseId: "A" }],
+        unrelated: true,
+      };
+      chrome.storage.local.get.mockResolvedValue(local);
+      chrome.storage.local.remove.mockImplementation(async (keys) => {
+        for (const key of keys) delete local[key];
+      });
+      await Storage.loadState();
+      expect(chrome.storage.local.get.mock.calls[0][0]).not.toContain(
+        "acgme_caseAttempts",
+      );
+      expect(local.acgme_caseAttempts).toHaveLength(1);
+      await Storage.clearState();
+      expect(local).toEqual({ unrelated: true });
+      expect(chrome.storage.sync.set).not.toHaveBeenCalled();
     });
 
     it("keeps the session available for retry after removal fails", async () => {

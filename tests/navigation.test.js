@@ -33,7 +33,7 @@ function buildNavDOM() {
     <select id="anesthesia"><option value="">-</option></select>
     <select id="procedureCategory"><option value="">-</option></select>
     <span id="caseStatus" class="status-badge pending">Pending</span>
-    <div id="statusSection" class="hidden">
+    <div id="statusSection" class="sr-only">
       <span id="statusMessage"></span>
     </div>
     <div id="uploadSection"></div>
@@ -80,6 +80,16 @@ describe("Navigation", () => {
       expect(State.currentIndex).toBe(1);
     });
 
+    it("keeps unresolved review cases visible at completion", () => {
+      State.setCaseStatus(0, "skipped");
+      State.setCaseStatus(1, "submitted");
+      State.setCaseStatus(2, "review");
+      Navigation.goToNextPending();
+      const message = document.getElementById("statusMessage");
+      expect(message.textContent).toContain("1 case still needs review");
+      expect(message.classList.contains("warning")).toBe(true);
+    });
+
     it("shows 'all processed' when no pending cases remain", () => {
       State.setCaseStatus(0, "submitted");
       State.setCaseStatus(1, "submitted");
@@ -123,13 +133,17 @@ describe("Navigation", () => {
       expect(select.options[0].textContent).toContain("CASE-001");
     });
 
-    it("filters to only pending when filterPending is checked", () => {
+    it("keeps the open row selected while filtering other nonpending cases", () => {
       document.getElementById("filterPending").checked = true;
       State.setCaseStatus(0, "submitted");
       Navigation.update();
       const select = document.getElementById("caseJump");
-      // Only 2 pending cases visible
-      expect(select.options.length).toBe(2);
+      expect(select.options.length).toBe(3);
+      expect(select.value).toBe("0");
+      State.setCaseStatus(1, "review");
+      Navigation.update();
+      expect([...select.options].map((opt) => opt.value)).toEqual(["0", "2"]);
+      expect(select.value).toBe("0");
     });
 
     it("marks the current case option as selected", () => {

@@ -4,7 +4,7 @@ import { UI } from "../src/popup/ui.js";
 
 function buildDOM() {
   document.body.innerHTML = `
-    <div id="statusSection" class="hidden">
+    <div id="statusSection" class="sr-only">
       <span id="statusMessage"></span>
     </div>
     <dialog id="confirmDialog">
@@ -54,7 +54,7 @@ describe("UI", () => {
     it("shows the status section and sets message", () => {
       const section = UI.get("statusSection");
       UI.showStatus("Hello", "success");
-      expect(section.classList.contains("hidden")).toBe(false);
+      expect(section.classList.contains("sr-only")).toBe(false);
       expect(UI.get("statusMessage").textContent).toBe("Hello");
       expect(UI.get("statusMessage").className).toContain("success");
     });
@@ -62,9 +62,9 @@ describe("UI", () => {
     it("auto-hides after 3s for success and info types", async () => {
       vi.useFakeTimers();
       UI.showStatus("Test", "success");
-      expect(UI.get("statusSection").classList.contains("hidden")).toBe(false);
+      expect(UI.get("statusSection").classList.contains("sr-only")).toBe(false);
       vi.advanceTimersByTime(3100);
-      expect(UI.get("statusSection").classList.contains("hidden")).toBe(true);
+      expect(UI.get("statusSection").classList.contains("sr-only")).toBe(true);
       vi.useRealTimers();
     });
 
@@ -72,7 +72,7 @@ describe("UI", () => {
       vi.useFakeTimers();
       UI.showStatus("Error!", "error");
       vi.advanceTimersByTime(5000);
-      expect(UI.get("statusSection").classList.contains("hidden")).toBe(false);
+      expect(UI.get("statusSection").classList.contains("sr-only")).toBe(false);
       vi.useRealTimers();
     });
 
@@ -80,16 +80,16 @@ describe("UI", () => {
       vi.useFakeTimers();
       UI.showStatus("Info", "info");
       vi.advanceTimersByTime(3100);
-      expect(UI.get("statusSection").classList.contains("hidden")).toBe(true);
+      expect(UI.get("statusSection").classList.contains("sr-only")).toBe(true);
       vi.useRealTimers();
     });
   });
 
   describe("hideStatus()", () => {
-    it("adds hidden class to statusSection", () => {
-      UI.get("statusSection").classList.remove("hidden");
+    it("adds sr-only class to statusSection", () => {
+      UI.get("statusSection").classList.remove("sr-only");
       UI.hideStatus();
-      expect(UI.get("statusSection").classList.contains("hidden")).toBe(true);
+      expect(UI.get("statusSection").classList.contains("sr-only")).toBe(true);
     });
   });
 

@@ -27,7 +27,7 @@ fill the ACGME Case Entry form on:
 
 ## 3. Requirements
 
-- Google Chrome (current stable)
+- Google Chrome 116 or later
 - Access to ACGME Case Entry
 - Spreadsheet file in `.xlsx`, `.xls`, or `.csv` format with required columns
 
@@ -115,12 +115,19 @@ bun run build
 ![Case Review](assets/screenshots/03-review.png)
 
 Your edits stay with the row when you move between cases or reopen the popup.
-Rows with the same case ID remain separate. If you edit a field during the
-submission delay, review the changes and click Submit again.
+Rows with the same case ID remain separate. With `Pending only` checked, `Jump to`
+shows the open row and all pending rows. Case controls lock while the extension
+fills or submits a case, including during the submission delay. Wait for the
+result before editing another row.
 
 Fill Form and Submit require a case ID and a valid date. For a standalone line,
 also select the catheter under Vascular Access. Anesthesia can stay blank.
 Ultrasound guidance alone does not identify the catheter.
+
+Open a new ACGME case form. The extension refuses to fill an edit page. It
+stops if ACGME changes the ID or date, leaves previous procedures selected,
+or cannot apply a requested selection. These checks apply even when warnings
+are off. Review the message and open a fresh form before trying again.
 
 The popup lists other blank or unrecognized values, but they do not stop a
 submission. An unrecognized value is not entered in ACGME. A blank age keeps the
@@ -129,13 +136,14 @@ age shown on the ACGME form, which starts at 12 to 65 years.
 On cardiac cases the popup ticks TEE and the usual lines for you. Untick any that
 do not apply. An intrathoracic case without an airway gets DLT the same way.
 
-An attending's first name does not have to match ACGME exactly, but the last name
-does. The popup shows the name it chose when the two differ. A blank name, or one
-that fits nobody or several people, uses your default attending or
-`FACULTY, FACULTY`.
+The attending's last name must match. Accents, spaces and punctuation within
+the last name are ignored. An initial can match a full given name. Different
+full first or middle names do not match. A blank or ambiguous name, or one
+with no match, uses your default attending or `FACULTY, FACULTY`.
 
-A case is marked `Submitted` after ACGME accepts it. If ACGME does not confirm
-the save, the case is marked `Review`. Check your ACGME case list, then press
+The extension marks a case `Submitted` only when the next ACGME page visibly
+confirms the save. A blank form alone, another case ID or conflicting messages
+leave the case in `Review`. Check your ACGME case list, then press
 `Skip` if the case is there or `Submit` if it is missing. Clear `Pending only` to
 see these cases under `Jump to`.
 
@@ -164,7 +172,9 @@ Behavior:
   run ends.
 - Stop cancels cases that are still waiting to submit. A submission already
   sent to ACGME can still finish.
-- Switching cases during the submission delay stops the batch.
+- The Stop button stays available during the submission delay.
+- If cases still need review when the run ends, the popup lists their row
+  numbers, case IDs and dates.
 - Clicking the ACGME page or another window closes the popup and stops the batch.
   Reopen the popup and start again. Only pending cases are sent. A case that was
   being saved is marked `Review`.

@@ -3,6 +3,7 @@
  */
 
 import { normalizeTechnique } from "../shared/anesthesia.js";
+import { formatCaseDate } from "../shared/dates.js";
 import {
   EXPECTED_COLUMNS,
   OPTIONAL_COLUMNS,
@@ -11,7 +12,6 @@ import {
   STANDALONE_OPTIONAL_COLUMNS,
   STANDALONE_REQUIRED_COLUMNS,
 } from "./constants.js";
-import { formatCaseDate } from "./dates.js";
 
 // Maps standalone "Procedure Name" values to caseData fields
 const STANDALONE_PROCEDURE_MAP = {

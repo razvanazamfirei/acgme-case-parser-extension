@@ -7,6 +7,7 @@ import pkg from "../../package.json" with { type: "json" };
 const manifest = JSON.parse(readFileSync("dist/manifest.json", "utf8"));
 assert.equal(manifest.version, pkg.version);
 assert.equal(manifest.name, source.name);
+assert.equal(manifest.minimum_chrome_version, source.minimum_chrome_version);
 assert.equal(manifest.action.default_popup, source.action.default_popup);
 assert.equal(manifest.background, undefined, "Expected the toolbar popup");
 assert.deepEqual(manifest.permissions, source.permissions);

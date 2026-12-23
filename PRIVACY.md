@@ -35,8 +35,9 @@ Stored locally:
 
 ## User Controls
 
-- Clear Session removes the loaded cases, index and statuses. Recovery details left by 1.5.2 remain in local storage until you clear the extension data.
-- Settings can be updated at any time in the popup.
+- Clear Session removes the loaded cases, index, statuses and any recovery
+  details left by version 1.5.2 in local storage. It keeps your synced settings.
+- You can update settings in the popup between case operations.
 
 ## Security Posture
 

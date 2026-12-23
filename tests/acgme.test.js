@@ -22,7 +22,7 @@ function buildACGMEDOM() {
     <select id="anesthesia"><option value="">-</option><option value="GA">GA</option></select>
     <select id="procedureCategory"><option value="">-</option></select>
     <span id="caseStatus" class="status-badge pending">Pending</span>
-    <div id="statusSection" class="hidden">
+    <div id="statusSection" class="sr-only">
       <span id="statusMessage"></span>
     </div>
   `;
@@ -134,7 +134,13 @@ describe("ACGMEForm", () => {
       chrome.tabs.sendMessage.mockImplementation((_id, _msg, cb) =>
         cb({
           success: true,
-          result: { success: true, filled: [], warnings: [], errors: [] },
+          result: {
+            success: true,
+            fillId: "fill-1",
+            filled: [],
+            warnings: [],
+            errors: [],
+          },
         }),
       );
       const result = await ACGMEForm.fill(false);
@@ -147,7 +153,13 @@ describe("ACGMEForm", () => {
       chrome.tabs.sendMessage.mockImplementation((_id, _msg, cb) =>
         cb({
           success: true,
-          result: { success: true, filled: [], warnings: [], errors: [] },
+          result: {
+            success: true,
+            fillId: "fill-1",
+            filled: [],
+            warnings: [],
+            errors: [],
+          },
         }),
       );
       await ACGMEForm.fill(false);
@@ -163,6 +175,7 @@ describe("ACGMEForm", () => {
           success: true,
           result: {
             success: true,
+            fillId: "fill-1",
             filled: [],
             warnings: ["Used default attending"],
             errors: [],
@@ -186,7 +199,13 @@ describe("ACGMEForm", () => {
       chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
         cb({
           success: true,
-          result: { success: true, filled: [], warnings: [], errors: [] },
+          result: {
+            success: true,
+            fillId: "fill-1",
+            filled: [],
+            warnings: [],
+            errors: [],
+          },
         }),
       );
     }
@@ -201,9 +220,23 @@ describe("ACGMEForm", () => {
       await ACGMEForm.fill(true);
       expect(chrome.tabs.sendMessage.mock.calls[1][1]).toEqual({
         action: "submitCase",
+        fillId: "fill-1",
+        date: "1/15/2024",
         caseId: "CASE-001",
         anesthesia: "GA; CSE",
       });
+    });
+
+    it("requires a fill ID from the active page before attempting submit", async () => {
+      chrome.tabs.query.mockResolvedValue([{ id: 42, url: ACGME_URL }]);
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
+        cb({ success: true, result: { success: true } }),
+      );
+      const result = await ACGMEForm.fill(true);
+      expect(result.success).toBe(false);
+      expect(result.errors[0]).toContain("Refresh");
+      expect(chrome.tabs.sendMessage).toHaveBeenCalledTimes(1);
+      expect(State.getCaseStatus(0)).toBe("pending");
     });
 
     it("does not submit if only one CSE component was selected", async () => {
@@ -382,6 +415,7 @@ describe("ACGMEForm", () => {
           success: true,
           result: {
             success: true,
+            fillId: "fill-1",
             filled: [],
             warnings: ["Used default attending"],
             errors: [],

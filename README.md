@@ -23,12 +23,14 @@ output and autofilling the ACGME Case Entry page:
 
 - Parse `.xlsx`, `.xls`, and `.csv` exports in the popup.
 - Validate required input columns before loading a session.
-- Navigate case-by-case with pending/submitted/skipped tracking.
+- Navigate case-by-case with Pending, Submitted, Review and Skipped statuses.
 - Fill ACGME form fields from standardized values.
 - Optional delayed auto-submit after fill.
 - Session persistence (`chrome.storage.local`) and settings sync (`chrome.storage.sync`).
 
 ## Installation
+
+Requires Chrome 116 or later.
 
 ### Chrome Web Store
 

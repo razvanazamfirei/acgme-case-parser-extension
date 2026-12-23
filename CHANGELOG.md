@@ -21,9 +21,14 @@
   popup reports storage failures and flags imported values that need review.
 - Submit honors validation errors. Standalone line procedures require a
   catheter selection and can leave anesthesia blank.
-- A case counts as submitted only after the next ACGME page loads and shows no
-  error. A slow save can no longer send the next case with the previous case's
-  selections.
+- A case counts as submitted only when the next ACGME page confirms the save
+  without conflicting errors. A blank form alone leaves the case in Review.
+- Editing and navigation lock during a fill or submission. The extension
+  verifies the form, ID, date and requested selections again before clicking.
+- Review notices list row numbers and dates for repeated IDs. Status messages
+  are announced through a polite live region.
+- Clear Session also removes recovery data left by version 1.5.2.
+- Changing ASA preserves manually selected pathology.
 - A case that ACGME did not confirm is marked Review, also when the popup closes
   during the save. Beast Mode does not send it again.
 - Submitting a case that is not pending asks first. The extension refuses ACGME
@@ -31,9 +36,8 @@
 - Beast Mode pauses only when a case cannot be submitted or its save is not
   confirmed. Attending matches, a blank age and unrecognized values are listed
   when the run ends.
-- An attending name that fits several people in ACGME uses the default attending
-  or `FACULTY, FACULTY`. The same last name with a similar first name is still
-  accepted and is now shown. A different last name is no longer accepted.
+- Attending matches keep surname boundaries and allow true initials. Conflicting
+  full names and ambiguous matches use the default or `FACULTY, FACULTY`.
 - The popup shows the cardiac extras and the intrathoracic DLT as ticked boxes.
   Unticking one keeps it out of ACGME, also in Beast Mode. DLT is added only when
   no airway is documented, and standalone procedures get none of these defaults.

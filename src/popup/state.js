@@ -8,6 +8,7 @@ export const State = {
   cases: [],
   currentIndex: 0,
   caseStatuses: {},
+  operation: null,
 
   settings: {
     defaultInstitution: "",

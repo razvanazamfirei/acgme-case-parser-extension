@@ -22,7 +22,7 @@ function buildSettingsDOM() {
     <input type="checkbox" id="settingShowWarnings" checked />
     <button id="saveSettingsBtn">Save</button>
     <div id="settingsSection" class="hidden"></div>
-    <div id="statusSection" class="hidden">
+    <div id="statusSection" class="sr-only">
       <span id="statusMessage"></span>
     </div>
   `;

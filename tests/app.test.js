@@ -76,7 +76,7 @@ function buildAppDOM() {
   document.body.innerHTML = `
     <div id="uploadSection"></div>
     <div id="navSection" class="hidden"></div>
-    <div id="statusSection" class="hidden">
+    <div id="statusSection" class="sr-only">
       <span id="statusMessage"></span>
     </div>
     <button id="uploadBtn">Upload</button>

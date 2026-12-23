@@ -35,11 +35,14 @@ sends only what is ticked.
 
 ## Auto-check Non-Trauma For ASA 5E
 
-When enabled, ASA `5E` with empty pathology automatically selects `Non-Trauma`.
+When enabled, ASA `5E` defaults to `Non-Trauma` until you choose a pathology.
+Changing ASA clears only an automatic default. Your manual choice stays with
+the case, including an explicit blank.
 
 ## Show Warnings
 
-Controls warning display in popup status messages for similar and default attendings.
+Controls warnings for attending initials, defaults and unrecognized values.
+A failed requested selection always blocks submission, even with warnings off.
 
 ## Compliance Reminder
 

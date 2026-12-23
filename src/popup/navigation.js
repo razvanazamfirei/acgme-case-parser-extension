@@ -9,24 +9,30 @@ import { Storage } from "./storage.js";
 import { UI } from "./ui.js";
 
 export const Navigation = {
+  revision: 0,
   goToCase(index) {
     if (index < 0 || index >= State.cases.length) {
       return;
     }
 
+    this.revision++;
     Form.saveCurrent();
     State.currentIndex = index;
     Form.populate(State.getCurrentCase());
     this.update();
     UI.hideStatus();
-    // Submit button is always enabled now - removed auto-disable
     Storage.saveState();
   },
 
   goToNextPending() {
     const nextIndex = State.findNextPending(State.currentIndex);
     if (nextIndex === null) {
-      UI.showStatus("All cases have been processed!", "success");
+      const notice = UI.reviewNotice();
+      if (notice) {
+        UI.showStatus(notice, "warning");
+      } else {
+        UI.showStatus("All cases have been processed!", "success");
+      }
     } else {
       this.goToCase(nextIndex);
     }
@@ -40,15 +46,19 @@ export const Navigation = {
     ).toString();
     UI.get(DOM.totalCountBottom).textContent = State.cases.length.toString();
 
+    this.updateButtons();
+    this.updateJumpDropdown();
+    UI.updateStats();
+    Form.updateStatusBadge();
+  },
+
+  updateButtons() {
+    if (State.operation) return;
     UI.get(DOM.prevBtn).disabled = State.currentIndex === 0;
     UI.get(DOM.nextBtn).disabled = State.currentIndex >= State.cases.length - 1;
     UI.get(DOM.prevBtnBottom).disabled = State.currentIndex === 0;
     UI.get(DOM.nextBtnBottom).disabled =
       State.currentIndex >= State.cases.length - 1;
-
-    this.updateJumpDropdown();
-    UI.updateStats();
-    Form.updateStatusBadge();
   },
 
   updateJumpDropdown() {
@@ -59,7 +69,11 @@ export const Navigation = {
 
     for (let i = 0; i < State.cases.length; i++) {
       const status = State.getCaseStatus(i);
-      if (filterPending && status !== STATUS_TYPES.pending) {
+      if (
+        filterPending &&
+        status !== STATUS_TYPES.pending &&
+        i !== State.currentIndex
+      ) {
         continue;
       }
 

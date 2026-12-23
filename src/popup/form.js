@@ -9,8 +9,8 @@ import {
   resolveNeuraxialBlockadeSiteSelections,
   resolvePeripheralBlockadeSiteSelections,
 } from "../shared/blockade-sites.js";
+import { formatCaseDate } from "../shared/dates.js";
 import { DOM } from "./constants.js";
-import { formatCaseDate } from "./dates.js";
 import { State } from "./state.js";
 import { UI } from "./ui.js";
 
@@ -96,7 +96,7 @@ export const Form = {
   // Save only corrections. A blank control can also mean an unsupported import.
   saveCurrent() {
     const row = State.getCurrentCase();
-    if (!row || row !== this.renderedCase) return false;
+    if (State.operation || !row || row !== this.renderedCase) return false;
     const fields = this.readFields();
     let changed = false;
     for (const [key, value] of Object.entries(fields)) {
@@ -361,6 +361,7 @@ export const Form = {
       fields.peripheralNerveBlockadeSite = "";
     return {
       ...fields,
+      isStandaloneLine: Boolean(State.getCurrentCase()?.isStandaloneLine),
       date: formatCaseDate(fields.date) || fields.date,
       institution: State.settings.defaultInstitution,
       defaultAttending: State.settings.defaultAttending,

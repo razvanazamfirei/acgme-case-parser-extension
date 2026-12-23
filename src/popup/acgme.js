@@ -37,8 +37,8 @@ async function submitOutcome(tabId, caseId) {
   };
 }
 
-async function submitCase(tabId, { caseId, anesthesia }) {
-  const message = { action: "submitCase", caseId, anesthesia };
+async function submitCase(tabId, { caseId, date, anesthesia }, fillId) {
+  const message = { action: "submitCase", caseId, date, anesthesia, fillId };
   const { response, error } = await send(tabId, message);
   if (response) return response;
   if (/receiving end does not exist/i.test(error)) {
@@ -53,6 +53,28 @@ async function submitCase(tabId, { caseId, anesthesia }) {
 
 export const ACGMEForm = {
   async fill(andSubmit = false, signal) {
+    if (State.operation) {
+      return {
+        success: false,
+        submitted: false,
+        errors: ["A case operation is already in progress."],
+      };
+    }
+    // Capture any edit still in the controls before locking this row.
+    if (Form.saveCurrent()) Storage.saveState();
+    const revision = Navigation.revision;
+    const unlock = UI.lockCaseControls(Boolean(signal));
+    State.operation = this._fill(andSubmit, signal, revision);
+    try {
+      return await State.operation;
+    } finally {
+      State.operation = null;
+      unlock();
+      if (Navigation.revision !== revision) Navigation.updateButtons();
+    }
+  },
+
+  async _fill(andSubmit, signal, revision) {
     if (process.env.NODE_ENV === "development") {
       console.log("ACGMEForm.fill called, andSubmit:", andSubmit);
     }
@@ -60,10 +82,23 @@ export const ACGMEForm = {
     const caseData = Form.getData();
     const cases = State.cases;
     const index = State.currentIndex;
+    const row = cases[index];
     let status = State.getCaseStatus(index);
+    let sent = false;
+    const changed = () => {
+      const latest = Form.getData();
+      return Object.keys(caseData).some((key) => caseData[key] !== latest[key]);
+    };
+    const rejectChange = () => {
+      const message = "Case changed. Review the new values before submitting.";
+      UI.showStatus(message, "error");
+      return { success: false, submitted: false, errors: [message] };
+    };
     const cancelled = () =>
       signal?.aborted ||
       State.cases !== cases ||
+      cases[index] !== row ||
+      Navigation.revision !== revision ||
       State.currentIndex !== index ||
       State.getCaseStatus(index) !== status;
 
@@ -83,7 +118,7 @@ export const ACGMEForm = {
         return result;
       }
 
-      if (!tab.url?.includes(ACGME_URL_PATTERN)) {
+      if (!tab.url?.startsWith(`https://${ACGME_URL_PATTERN}/`)) {
         UI.showStatus("Navigate to ACGME Case Entry page first", "error");
         return {
           success: false,
@@ -114,26 +149,24 @@ export const ACGMEForm = {
           };
 
       // If auto-submit is requested and fill was successful, submit after delay
+      if (andSubmit && result?.success && !result.fillId) {
+        result.success = false;
+        result.errors = [
+          "Refresh the ACGME page to load the updated extension before submitting.",
+        ];
+      }
       if (andSubmit && result?.success) {
         const delayMs = Math.round(State.settings.submitDelay * 1000);
         await wait(delayMs);
         if (cancelled()) return { success: false, submitted: false };
-        const latest = Form.getData();
-        if (
-          Object.keys(caseData).some((key) => caseData[key] !== latest[key])
-        ) {
-          const message =
-            "Case changed. Review the new values before submitting.";
-          UI.showStatus(message, "error");
-          return { success: false, submitted: false, errors: [message] };
-        }
+        if (changed()) return rejectChange();
 
         // Save the case as unconfirmed before sending it. If the popup closes
         // during the save, the case must not come back as pending.
         const previous = status;
         status = STATUS_TYPES.review;
         const update = (from, to) => {
-          if (State.cases !== cases) return true;
+          if (State.cases !== cases || cases[index] !== row) return true;
           if (State.getCaseStatus(index) === from)
             State.setCaseStatus(index, to);
           Navigation.update();
@@ -141,18 +174,24 @@ export const ACGMEForm = {
         };
         const saved = await update(previous, status);
         if (cancelled()) {
-          update(status, previous);
+          await update(status, previous);
           return { success: false, submitted: false };
         }
         if (saved === false) {
-          update(status, previous);
+          await update(status, previous);
           const message =
             "Progress could not be saved, so the case was not submitted.";
           UI.showStatus(message, "error");
           return { success: false, submitted: false, errors: [message] };
         }
 
-        const outcome = await submitCase(tab.id, caseData);
+        if (changed()) {
+          await update(status, previous);
+          return rejectChange();
+        }
+
+        sent = true;
+        const outcome = await submitCase(tab.id, caseData, result.fillId);
         result.submitted = outcome.success === true;
         result.unconfirmed = outcome.unconfirmed === true;
         result.warnings = [
@@ -166,9 +205,8 @@ export const ACGMEForm = {
           result.errors = [...(result.errors || []), ...submitErrors];
         }
 
-        if (result.submitted)
-          update(State.getCaseStatus(index), STATUS_TYPES.submitted);
-        else if (!result.unconfirmed) update(status, previous);
+        if (result.submitted) await update(status, STATUS_TYPES.submitted);
+        else if (!result.unconfirmed) await update(status, previous);
       } else {
         result.submitted = false;
       }
@@ -184,6 +222,11 @@ export const ACGMEForm = {
       };
       this._handleFillResult(result, andSubmit);
       return result;
+    } finally {
+      // Discard queued edits through the final storage write. Navigation must
+      // never save them against the already submitted version of this row.
+      if (sent && State.getCurrentCase() === row && changed())
+        Form.populate(row);
     }
   },
 
