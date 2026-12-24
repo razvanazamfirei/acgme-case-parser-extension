@@ -34,6 +34,9 @@ export const Settings = {
   },
 
   async save() {
+    const button = UI.get(DOM.saveSettingsBtn);
+    if (button.disabled) return;
+    button.disabled = true;
     try {
       const settings = this.readFromUI();
       await Storage.saveSettings(settings);
@@ -41,6 +44,8 @@ export const Settings = {
       UI.hideSection(DOM.settingsSection);
     } catch (_error) {
       UI.showStatus("Error saving settings", "error");
+    } finally {
+      button.disabled = false;
     }
   },
 

@@ -1,9 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ACGMEForm } from "../src/popup/acgme.js";
 import { ACGME_URL_PATTERN } from "../src/popup/constants.js";
 import { State } from "../src/popup/state.js";
 import { Storage } from "../src/popup/storage.js";
-import { Target } from "../src/popup/target.js";
 
 vi.mock("../src/popup/navigation.js", () => ({
   Navigation: { goToNextPending: vi.fn(), update: vi.fn() },
@@ -23,7 +22,7 @@ function buildACGMEDOM() {
     <select id="anesthesia"><option value="">-</option><option value="GA">GA</option></select>
     <select id="procedureCategory"><option value="">-</option></select>
     <span id="caseStatus" class="status-badge pending">Pending</span>
-    <div id="statusSection" class="hidden">
+    <div id="statusSection" class="sr-only">
       <span id="statusMessage"></span>
     </div>
   `;
@@ -34,7 +33,6 @@ const ACGME_URL = `https://${ACGME_URL_PATTERN}/New`;
 describe("ACGMEForm", () => {
   beforeEach(() => {
     buildACGMEDOM();
-    Target.tabId = null;
     State.reset();
     State.setCases([{ caseId: "CASE-001" }]);
     State.settings = {
@@ -46,13 +44,6 @@ describe("ACGMEForm", () => {
       showWarnings: false,
     };
     vi.resetAllMocks();
-    chrome.tabs.get.mockResolvedValue({
-      id: 42,
-      url: ACGME_URL,
-      status: "complete",
-    });
-    Storage.saveState.mockResolvedValue(true);
-    ACGMEForm.busy = false;
   });
 
   // -------------------------------------------------------------------------
@@ -86,7 +77,7 @@ describe("ACGMEForm", () => {
       chrome.tabs.query.mockResolvedValue([]);
       const result = await ACGMEForm.fill();
       expect(result.success).toBe(false);
-      expect(result.errors[0]).toContain("ACGME Case Entry tab");
+      expect(result.errors[0]).toContain("active browser tab");
     });
 
     it("returns error when tab id is missing", async () => {
@@ -116,7 +107,6 @@ describe("ACGMEForm", () => {
     it("returns error when content script is not loaded (lastError)", async () => {
       mockTabOnAcgme();
       chrome.tabs.sendMessage.mockImplementation((_id, _msg, cb) => {
-        if (_msg.action === "getPageState") return cb({ ready: true });
         Object.defineProperty(chrome.runtime, "lastError", {
           value: { message: "Could not establish connection" },
           configurable: true,
@@ -129,14 +119,12 @@ describe("ACGMEForm", () => {
       });
       const result = await ACGMEForm.fill();
       expect(result.success).toBe(false);
-      expect(result.errors[0]).toContain("interrupted");
+      expect(result.errors[0]).toContain("Content script not loaded");
     });
 
     it("returns error when content script returns no response", async () => {
       mockTabOnAcgme();
-      chrome.tabs.sendMessage.mockImplementation((_id, msg, cb) =>
-        cb(msg.action === "getPageState" ? { ready: true } : null),
-      );
+      chrome.tabs.sendMessage.mockImplementation((_id, _msg, cb) => cb(null));
       const result = await ACGMEForm.fill();
       expect(result.success).toBe(false);
     });
@@ -144,68 +132,35 @@ describe("ACGMEForm", () => {
     it("returns fill result when content script returns success", async () => {
       mockTabOnAcgme();
       chrome.tabs.sendMessage.mockImplementation((_id, _msg, cb) =>
-        cb(
-          _msg.action === "getPageState"
-            ? { ready: true }
-            : {
-                success: true,
-                result: { success: true, filled: [], warnings: [], errors: [] },
-              },
-        ),
+        cb({
+          success: true,
+          result: {
+            success: true,
+            fillId: "fill-1",
+            filled: [],
+            warnings: [],
+            errors: [],
+          },
+        }),
       );
       const result = await ACGMEForm.fill(false);
       expect(result.success).toBe(true);
       expect(result.submitted).toBe(false);
     });
 
-    it("waits for a previous save navigation before filling the next case", async () => {
-      vi.useFakeTimers();
-      try {
-        mockTabOnAcgme();
-        let loading = true;
-        chrome.tabs.get.mockImplementation(async () => ({
-          id: 42,
-          url: ACGME_URL,
-          status: loading ? "loading" : "complete",
-        }));
-        chrome.tabs.sendMessage.mockImplementation((_id, message, callback) =>
-          callback(
-            message.action === "getPageState"
-              ? { ready: true }
-              : { success: true, result: { success: true } },
-          ),
-        );
-        const pending = ACGMEForm.fill(false);
-        await vi.advanceTimersByTimeAsync(500);
-        expect(
-          chrome.tabs.sendMessage.mock.calls.some(
-            ([, message]) => message.action === "fillCase",
-          ),
-        ).toBe(false);
-        loading = false;
-        await vi.runAllTimersAsync();
-        expect((await pending).success).toBe(true);
-        expect(
-          chrome.tabs.sendMessage.mock.calls.filter(
-            ([, message]) => message.action === "fillCase",
-          ),
-        ).toHaveLength(1);
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
     it("shows info status after successful fill (no submit)", async () => {
       mockTabOnAcgme();
       chrome.tabs.sendMessage.mockImplementation((_id, _msg, cb) =>
-        cb(
-          _msg.action === "getPageState"
-            ? { ready: true }
-            : {
-                success: true,
-                result: { success: true, filled: [], warnings: [], errors: [] },
-              },
-        ),
+        cb({
+          success: true,
+          result: {
+            success: true,
+            fillId: "fill-1",
+            filled: [],
+            warnings: [],
+            errors: [],
+          },
+        }),
       );
       await ACGMEForm.fill(false);
       expect(document.getElementById("statusMessage").textContent).toContain(
@@ -216,19 +171,16 @@ describe("ACGMEForm", () => {
     it("shows warnings in status when fill has warnings", async () => {
       mockTabOnAcgme();
       chrome.tabs.sendMessage.mockImplementation((_id, _msg, cb) =>
-        cb(
-          _msg.action === "getPageState"
-            ? { ready: true }
-            : {
-                success: true,
-                result: {
-                  success: true,
-                  filled: [],
-                  warnings: ["Used default attending"],
-                  errors: [],
-                },
-              },
-        ),
+        cb({
+          success: true,
+          result: {
+            success: true,
+            fillId: "fill-1",
+            filled: [],
+            warnings: ["Used default attending"],
+            errors: [],
+          },
+        }),
       );
       State.settings.showWarnings = true;
       await ACGMEForm.fill(false);
@@ -242,225 +194,269 @@ describe("ACGMEForm", () => {
   // -------------------------------------------------------------------------
 
   describe("fill() — with submit", () => {
-    const savedCase = {
-      caseId: "CASE-001",
-      date: "01/15/2024",
-      key: "new-server-record",
-    };
-    beforeEach(() => vi.useFakeTimers());
-    afterEach(() => vi.useRealTimers());
-
-    function transport({
-      baseline = [],
-      recent = [savedCase],
-      submit = { success: false, uncertain: true },
-      onSubmit = () => {},
-      warnings = [],
-    } = {}) {
-      let reads = 0;
+    function mockFillSuccess() {
       chrome.tabs.query.mockResolvedValue([{ id: 42, url: ACGME_URL }]);
-      chrome.tabs.sendMessage.mockImplementation((_id, message, callback) => {
-        if (message.action === "getPageState") callback({ ready: true });
-        if (message.action === "fillCase")
-          callback({
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
+        cb({
+          success: true,
+          result: {
             success: true,
-            result: { success: true, warnings, errors: [] },
-          });
-        if (message.action === "getRecentCases")
-          callback({ success: true, cases: reads++ === 0 ? baseline : recent });
-        if (message.action === "submitCase") {
-          onSubmit();
-          callback(submit);
-        }
-      });
-    }
-    async function finish(promise) {
-      await vi.runAllTimersAsync();
-      return promise;
+            fillId: "fill-1",
+            filled: [],
+            warnings: [],
+            errors: [],
+          },
+        }),
+      );
     }
 
-    it("marks a case submitted only after a new matching server row appears", async () => {
-      transport();
-      const result = await finish(ACGMEForm.fill(true));
-      expect(result.submitted).toBe(true);
-      expect(State.getCaseStatus(0)).toBe("submitted");
+    it("passes the CSE selection to the pre-submit check", async () => {
+      mockFillSuccess();
+      document.getElementById("anesthesia").innerHTML =
+        '<option value="GA; CSE">GA + CSE</option>';
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
+        cb({ success: true }),
+      );
+      await ACGMEForm.fill(true);
+      expect(chrome.tabs.sendMessage.mock.calls[1][1]).toEqual({
+        action: "submitCase",
+        fillId: "fill-1",
+        date: "1/15/2024",
+        caseId: "CASE-001",
+        anesthesia: "GA; CSE",
+      });
     });
 
-    it.each(["channel", "port"])(
-      "does not treat a closed message %s as proof of a save",
-      async (kind) => {
-        transport({
-          recent: [],
-          onSubmit: () =>
-            Object.defineProperty(chrome.runtime, "lastError", {
-              value: {
-                message: `The message ${kind} closed before a response was received`,
-              },
-              configurable: true,
-            }),
+    it("requires a fill ID from the active page before attempting submit", async () => {
+      chrome.tabs.query.mockResolvedValue([{ id: 42, url: ACGME_URL }]);
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
+        cb({ success: true, result: { success: true } }),
+      );
+      const result = await ACGMEForm.fill(true);
+      expect(result.success).toBe(false);
+      expect(result.errors[0]).toContain("Refresh");
+      expect(chrome.tabs.sendMessage).toHaveBeenCalledTimes(1);
+      expect(State.getCaseStatus(0)).toBe("pending");
+    });
+
+    it("does not submit if only one CSE component was selected", async () => {
+      chrome.tabs.query.mockResolvedValue([{ id: 42, url: ACGME_URL }]);
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
+        cb({
+          success: true,
+          result: { success: false, errors: ["CSE requires Epidural."] },
+        }),
+      );
+      const result = await ACGMEForm.fill(true);
+      expect(result.success).toBe(false);
+      expect(chrome.tabs.sendMessage).toHaveBeenCalledTimes(1);
+      expect(State.getCaseStatus(0)).toBe("pending");
+    });
+
+    // ACGME loads another page once it takes the form, which closes the message
+    // channel. Only the answer of that next page says whether the case was saved.
+    async function submitThen(answer, { error, tab } = {}) {
+      vi.useFakeTimers();
+      try {
+        mockFillSuccess();
+        chrome.tabs.get.mockImplementation(
+          tab ?? (async () => ({ status: "complete" })),
+        );
+        chrome.tabs.sendMessage.mockImplementation((_id, msg, cb) => {
+          const closed = msg.action === "submitCase";
+          chrome.runtime.lastError = closed
+            ? {
+                message:
+                  error ??
+                  "The message channel closed before a response was received",
+              }
+            : null;
+          cb(closed ? undefined : answer());
+          chrome.runtime.lastError = null;
         });
-        const promise = ACGMEForm.fill(true);
-        await vi.advanceTimersByTimeAsync(1);
-        Object.defineProperty(chrome.runtime, "lastError", {
-          value: null,
-          configurable: true,
-        });
-        const result = await finish(promise);
-        expect(result.submitted).toBe(false);
-        expect(result.uncertain).toBe(true);
-        expect(State.getCaseStatus(0)).toBe("review");
+        const result = ACGMEForm.fill(true);
+        await vi.runAllTimersAsync();
+        return await result;
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+    const asked = () =>
+      chrome.tabs.sendMessage.mock.calls.filter(
+        ([, msg]) => msg.action === "submitOutcome",
+      );
+
+    it.each([
+      "The message channel closed before a response was received",
+      "The page keeping the extension port is moved into back/forward cache, so the message channel is closed.",
+    ])(
+      "counts a case as submitted once the next page says so: %s",
+      async (error) => {
+        const result = await submitThen(() => ({ success: true }), { error });
+        expect(result.submitted).toBe(true);
+        expect(asked()[0][1].caseId).toBe("CASE-001");
+        expect(State.getCaseStatus(0)).toBe("submitted");
       },
     );
 
-    it("does not mistake an existing row for a new save", async () => {
-      transport({ baseline: [savedCase] });
-      const result = await finish(ACGMEForm.fill(true));
-      expect(result.submitted).toBe(false);
-      expect(result.uncertain).toBe(true);
-    });
-
-    it.each([
-      { ...savedCase, caseId: "OTHER" },
-      { ...savedCase, date: "1/16/2024" },
-    ])("requires both the case ID and date to match", async (other) => {
-      transport({ recent: [other] });
-      const result = await finish(ACGMEForm.fill(true));
-      expect(result.submitted).toBe(false);
-    });
-
-    it("does not submit without a valid baseline", async () => {
-      transport({ baseline: null });
-      const result = await finish(ACGMEForm.fill(true));
-      expect(result.submitted).toBe(false);
-      expect(
-        chrome.tabs.sendMessage.mock.calls.some(
-          ([, message]) => message.action === "submitCase",
-        ),
-      ).toBe(false);
-    });
-
-    it("allows retry only when the content script explicitly refused to click", async () => {
-      transport({
-        submit: {
-          success: false,
-          attempted: false,
-          errors: ["Submit button is disabled."],
-        },
+    it("keeps a case pending when the next page shows errors", async () => {
+      const result = await submitThen(() => ({
+        success: false,
+        errors: ["Date is required"],
+      }));
+      expect(result).toMatchObject({
+        submitted: false,
+        unconfirmed: false,
+        errors: ["Date is required"],
       });
-      const result = await finish(ACGMEForm.fill(true));
-      expect(result.submitted).toBe(false);
-      expect(result.errors).toContain("Submit button is disabled.");
       expect(State.getCaseStatus(0)).toBe("pending");
-      expect(State.caseAttempts[0]).toBeUndefined();
     });
 
-    it("confirms a dispatched save even if stale validation text was reported", async () => {
-      transport({
-        submit: { success: false, errors: ["Old validation error"] },
-      });
-      const result = await finish(ACGMEForm.fill(true));
-      expect(result.submitted).toBe(true);
-      expect(State.getCaseStatus(0)).toBe("submitted");
-    });
-
-    it("does not allow a retry after a dispatched save with validation text and no confirmation", async () => {
-      transport({
-        recent: [],
-        submit: {
-          success: false,
-          attempted: true,
-          errors: ["Date is required"],
-        },
-      });
-      const result = await finish(ACGMEForm.fill(true));
-      expect(result.uncertain).toBe(true);
-      expect(result.errors).toContain("Date is required");
+    it("marks a case for review when no page answers", async () => {
+      const result = await submitThen(() => undefined);
+      expect(result).toMatchObject({ submitted: false, unconfirmed: true });
       expect(State.getCaseStatus(0)).toBe("review");
-    });
-
-    it("attributes a delayed response to the original case after navigation", async () => {
-      State.setCases([{ caseId: "CASE-001" }, { caseId: "CASE-002" }]);
-      transport({
-        onSubmit: () => {
-          State.currentIndex = 1;
-        },
-      });
-      await finish(ACGMEForm.fill(true));
-      expect(State.getCaseStatus(0)).toBe("submitted");
-      expect(State.getCaseStatus(1)).toBe("pending");
-    });
-
-    it("does not apply an old response to a replacement session", async () => {
-      transport({
-        onSubmit: () => State.setCases([{ caseId: "NEW-SESSION" }]),
-      });
-      await finish(ACGMEForm.fill(true));
-      expect(State.getCaseStatus(0)).toBe("pending");
-    });
-
-    it("cancels before submission when stopped during the delay", async () => {
-      const controller = new AbortController();
-      State.settings.submitDelay = 2;
-      transport();
-      const promise = ACGMEForm.fill(true, { signal: controller.signal });
-      await vi.advanceTimersByTimeAsync(100);
-      controller.abort();
-      const result = await finish(promise);
-      expect(result.cancelled).toBe(true);
-      expect(
-        chrome.tabs.sendMessage.mock.calls.some(
-          ([, message]) => message.action === "submitCase",
-        ),
-      ).toBe(false);
-    });
-
-    it("leaves an already clicked submission reviewable after STOP", async () => {
-      const controller = new AbortController();
-      transport({ onSubmit: () => controller.abort() });
-      const result = await finish(
-        ACGMEForm.fill(true, { signal: controller.signal }),
+      expect(document.getElementById("statusMessage").textContent).toContain(
+        "Check your ACGME case list",
       );
+    });
+
+    it("marks a case for review when the tab is closed", async () => {
+      const result = await submitThen(() => undefined, {
+        tab: async () => {
+          throw new Error("No tab with id: 42");
+        },
+      });
+      expect(result.unconfirmed).toBe(true);
+    });
+
+    it("waits for a slow save for as long as the tab is loading", async () => {
+      let asks = 0;
+      const result = await submitThen(
+        () => {
+          asks++;
+          if (asks < 5) return { pending: true };
+          return asks > 100 ? { success: true } : undefined;
+        },
+        { tab: async () => ({ status: "loading" }) },
+      );
+      expect(result.submitted).toBe(true);
+    });
+
+    it("does not ask for a result when the submit never reached the page", async () => {
+      const result = await submitThen(() => ({ success: true }), {
+        error: "Could not establish connection. Receiving end does not exist.",
+      });
       expect(result.submitted).toBe(false);
-      expect(result.uncertain).toBe(true);
-      expect(State.getCaseStatus(0)).toBe("review");
+      expect(asked()).toEqual([]);
+      expect(State.getCaseStatus(0)).toBe("pending");
     });
 
-    it("rejects overlapping operations", async () => {
-      transport();
-      const first = ACGMEForm.fill(true);
-      expect((await ACGMEForm.fill(false)).success).toBe(false);
-      await finish(first);
-      expect(ACGMEForm.busy).toBe(false);
+    it("stores the case as unconfirmed before sending it", async () => {
+      mockFillSuccess();
+      const stored = [];
+      Storage.saveState.mockImplementation(async () =>
+        stored.push(State.getCaseStatus(0)),
+      );
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) => {
+        expect(stored).toEqual(["review"]);
+        cb({ success: true });
+      });
+      await ACGMEForm.fill(true);
+      expect(stored).toEqual(["review", "submitted"]);
     });
 
-    it("retains fill warnings with a confirmed submission", async () => {
-      transport({ warnings: ["Used default attending"] });
+    it("does not submit when progress cannot be saved", async () => {
+      mockFillSuccess();
+      Storage.saveState.mockResolvedValue(false);
+      const result = await ACGMEForm.fill(true);
+      expect(result.submitted).toBe(false);
+      expect(result.errors[0]).toContain("Progress could not be saved");
+      expect(chrome.tabs.sendMessage).toHaveBeenCalledTimes(1);
+      expect(State.getCaseStatus(0)).toBe("pending");
+    });
+
+    it("keeps a Skip pressed while a refused save was pending", async () => {
+      mockFillSuccess();
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) => {
+        State.setCaseStatus(0, "skipped");
+        cb({ success: false, errors: ["Refused"] });
+      });
+      await ACGMEForm.fill(true);
+      expect(State.getCaseStatus(0)).toBe("skipped");
+    });
+
+    it("keeps an already submitted case submitted when a second try is refused", async () => {
+      State.setCaseStatus(0, "submitted");
+      mockFillSuccess();
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
+        cb({ success: false, errors: ["Refused"] }),
+      );
+      await ACGMEForm.fill(true);
+      expect(State.getCaseStatus(0)).toBe("submitted");
+    });
+
+    it("marks case as submitted and shows success status", async () => {
+      mockFillSuccess();
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
+        cb({ success: true }),
+      );
+      await ACGMEForm.fill(true);
+      expect(State.getCaseStatus(0)).toBe("submitted");
+      expect(document.getElementById("statusMessage").textContent).toContain(
+        "submitted",
+      );
+    });
+
+    it("includes warning in submit success message when showWarnings=true", async () => {
+      chrome.tabs.query.mockResolvedValue([{ id: 42, url: ACGME_URL }]);
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
+        cb({
+          success: true,
+          result: {
+            success: true,
+            fillId: "fill-1",
+            filled: [],
+            warnings: ["Used default attending"],
+            errors: [],
+          },
+        }),
+      );
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
+        cb({ success: true }),
+      );
       State.settings.showWarnings = true;
-      await finish(ACGMEForm.fill(true));
+      await ACGMEForm.fill(true);
       expect(document.getElementById("statusMessage").textContent).toContain(
         "Warning",
       );
     });
 
-    it("treats verification exceptions after a click as an uncertain save", async () => {
-      transport({
-        onSubmit: () => {
-          chrome.tabs.sendMessage.mockImplementation(() => {
-            throw new Error("Connection lost");
-          });
-        },
-      });
-      const result = await finish(ACGMEForm.fill(true));
-      expect(result.uncertain).toBe(true);
-      expect(result.submitted).toBe(false);
-      expect(State.getCaseStatus(0)).toBe("review");
+    it("shows submit error when submit response is failure", async () => {
+      mockFillSuccess();
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
+        cb({ success: false, errors: ["Form validation failed"] }),
+      );
+      await ACGMEForm.fill(true);
+      expect(document.getElementById("statusMessage").textContent).toContain(
+        "Submit failed",
+      );
     });
 
-    it("times out an unresponsive content script", async () => {
-      chrome.tabs.query.mockResolvedValue([{ id: 42, url: ACGME_URL }]);
-      chrome.tabs.sendMessage.mockImplementation(() => {});
-      const result = await finish(ACGMEForm.fill(true));
-      expect(result.success).toBe(false);
+    it("shows generic submit failed message when no errors array", async () => {
+      mockFillSuccess();
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) =>
+        cb({ success: false }),
+      );
+      const result = await ACGMEForm.fill(true);
+      expect(result.submitted).toBe(false);
+    });
+
+    it("does not count an answer without a result as submitted", async () => {
+      mockFillSuccess();
+      chrome.tabs.sendMessage.mockImplementationOnce((_id, _msg, cb) => cb({}));
+      const result = await ACGMEForm.fill(true);
+      expect(result.submitted).toBe(false);
       expect(State.getCaseStatus(0)).toBe("pending");
     });
   });

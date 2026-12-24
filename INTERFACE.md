@@ -3,7 +3,7 @@
 This document defines the application interface between:
 
 - upstream case-parser exports (spreadsheet input),
-- case window runtime model,
+- popup runtime model,
 - content-script form-filling API.
 
 ## Contract Version
@@ -104,18 +104,20 @@ Behavior:
 
 `Procedure Name` canonical values and their mappings:
 
-| `Procedure Name`         | `anesthesia` | `airway`   | `vascularAccess`            |
-| ------------------------ | ------------ | ---------- | --------------------------- |
-| `Intubation complex`     | `GA`         | `Oral ETT` |                             |
-| `Intubation routine`     | `GA`         | `Oral ETT` |                             |
-| `LMA`                    | `GA`         | `LMA`      |                             |
-| `Arterial line`          |              |            | `Arterial Catheter`         |
-| `PA catheter`            |              |            | `Pulmonary Artery Catheter` |
-| `Epidural Blood Patch`   | `Epidural`   |            |                             |
-| `Epidural`               | `Epidural`   |            |                             |
-| `CSE`                    | `CSE`        |            |                             |
-| `Spinal`                 | `Spinal`     |            |                             |
-| `Peripheral nerve block` | `PNB Single` |            |                             |
+| `Procedure Name`         | `anesthesia`   | `airway`   | `vascularAccess`            |
+| ------------------------ | -------------- | ---------- | --------------------------- |
+| `Intubation complex`     | `GA`           | `Oral ETT` |                             |
+| `Intubation routine`     | `GA`           | `Oral ETT` |                             |
+| `LMA`                    | `GA`           | `LMA`      |                             |
+| `Arterial line`          |                |            | `Arterial Catheter`         |
+| `PA catheter`            |                |            | `Pulmonary Artery Catheter` |
+| `Epidural Blood Patch`   | `Epidural`     |            |                             |
+| `Epidural`               | `Epidural`     |            |                             |
+| `GA; Epidural`           | `GA; Epidural` |            |                             |
+| `CSE`                    | `CSE`          |            |                             |
+| `GA; CSE`                | `GA; CSE`      |            |                             |
+| `Spinal`                 | `Spinal`       |            |                             |
+| `Peripheral nerve block` | `PNB Single`   |            |                             |
 
 ## Accepted Value Sets
 
@@ -139,14 +141,30 @@ Behavior:
 
 `Anesthesia Type`:
 
-- `GA`, `MAC`, `Spinal`, `Epidural`, `CSE`, `PNB Continuous`, `PNB Single`
+- `GA`, `MAC`, `Spinal`, `Epidural`, `GA; Epidural`, `CSE`, `GA; CSE`, `PNB Continuous`, `PNB Single`
+- `CSE` selects Spinal and Epidural together. `GA; CSE` also selects GA.
+  The dedicated CSE checkbox stays clear. Both combinations use one entry.
+- Both import formats and saved sessions accept `DPE` and `Dural puncture epidural`
+  as aliases for `Epidural`. A `GA;` prefix keeps GA selected. These labels
+  never select Spinal.
 
 Multi-value fields:
 
 - `Airway Management`, `Specialized Vascular Access`, and
   `Specialized Monitoring Techniques` use `;`-delimited values.
+- The popup resolves each token separately. It accepts the following aliases.
 
-## Case window Runtime Model
+| Imported token              | Popup value           |
+| --------------------------- | --------------------- |
+| `Oral ETT`                  | `ETT`                 |
+| `LMA`                       | `Supraglottic Airway` |
+| `Double Lumen Tube`         | `DLT`                 |
+| `Pulmonary Artery Catheter` | `PA Catheter`         |
+| `Electrophysiologic mon`    | `Neuromonitoring`     |
+
+The popup also accepts `Cesarean del` and `Vaginal del` as delivery categories.
+
+## Popup Runtime Model
 
 Each spreadsheet row is normalized to a case object regardless of input format:
 
@@ -177,130 +195,146 @@ Format-specific notes:
   `vascularAccess` are derived from `Procedure Name`; `comments` combines
   `Original Procedure` and `Primary Block`; `difficultAirway` is always `""`.
 
-Dates are formatted as `M/D/YYYY`. Excel serial numbers are converted using UTC
-to avoid timezone-dependent off-by-one errors.
+Standalone arterial line and PA catheter rows set `isStandaloneLine`. They
+require a catheter selection and allow blank anesthesia. Unrecognized procedure
+names remain in `unknownProcedure` until the user selects a technique, airway or
+catheter. Every standalone row sets `isStandalone`, which turns off the cardiac
+and intrathoracic defaults in the popup.
 
-## Case window <-> Content Script Message API
+When the user changes a field, the popup sets that field to `true` in the row's
+`edited` object. Category defaults do not apply to an edited field. The content
+script adds no defaults and fills in only what it receives.
 
-### `getPageState`
+The importer preserves CSV case IDs as text. For numeric Excel cells it uses
+the displayed ID only when the formatting adds leading zeros. Repeated IDs
+retain independent row positions, edits and statuses.
 
-Request: `{ "action": "getPageState" }`
+Dates use `M/D/YYYY` with optional zero padding. Excel serial numbers use the
+workbook's 1900 or 1904 calendar. ISO timestamps keep their written calendar
+day. Invalid dates remain visible for correction.
 
-Response: `{ "success": true, "ready": true }`
+The importer omits `neuraxialBlockadeSite`, `peripheralNerveBlockadeSite` and
+`lifeThreateningPathology`; the popup then derives them. Once present, the value
+is final and `""` means none.
 
-Read-only check for enabled case-ID, date, attending, and submit controls. The
-case window polls while a page is loading, before sending a single fill request.
+Each row has one status:
+
+| Status      | Meaning                                              |
+| ----------- | ---------------------------------------------------- |
+| `pending`   | Not sent. Beast Mode submits only these rows.        |
+| `submitted` | ACGME accepted the case.                             |
+| `skipped`   | The user skipped the case.                           |
+| `review`    | Sent, but the popup does not know if ACGME saved it. |
+
+The popup saves `review` before it sends a case and replaces it once the outcome
+is known.
+
+## Popup <-> Content Script Message API
 
 ### `fillCase`
 
-Request:
+The popup sends the displayed selections after validation. Only a new case form
+on the `New` or `Insert` route with an explicit same-origin POST to the Case
+Entry `Insert` path is eligible.
 
 ```json
 {
   "action": "fillCase",
   "data": {
-    "caseId": "...",
-    "date": "...",
-    "attending": "...",
-    "ageCategory": "...",
-    "asa": "...",
-    "anesthesia": "...",
-    "airway": "...",
-    "procedureCategory": "...",
-    "vascularAccess": "...",
-    "monitoring": "...",
+    "caseId": "CASE-001",
+    "date": "1/15/2024",
+    "attending": "TEST, ONE",
+    "ageCategory": "d",
+    "asa": "2",
+    "anesthesia": "CSE",
+    "neuraxialBlockadeSite": "Lumbar",
+    "peripheralNerveBlockadeSite": "",
+    "airway": "",
+    "procedureCategory": "",
+    "vascularAccess": "",
+    "isStandaloneLine": false,
+    "monitoring": "",
     "difficultAirway": "",
     "lifeThreateningPathology": "",
-    "comments": "...",
+    "comments": "",
     "institution": "CHOP",
     "defaultAttending": "",
-    "cardiacAutoFill": true,
-    "auto5EPathology": true,
     "showWarnings": true
-  },
-  "autoSubmit": false
+  }
 }
 ```
 
-Response success envelope:
+Every fill invalidates the previous fill ID, including a failed attempt.
+The outer `success` indicates whether the handler ran. Only a successful
+`result` includes an opaque, single-use `fillId`.
 
 ```json
 {
   "success": true,
   "result": {
     "success": true,
-    "filled": ["field tokens..."],
-    "warnings": ["..."],
-    "errors": ["..."],
-    "submitted": false
+    "fillId": "<opaque ID>",
+    "filled": [
+      "caseId",
+      "date",
+      "institution",
+      "attending",
+      "age",
+      "asa",
+      "anesthesia",
+      "neuraxialBlockadeSite:Lumbar"
+    ],
+    "warnings": [],
+    "errors": []
   }
 }
 ```
 
-Error envelope:
-
-```json
-{
-  "success": false,
-  "errors": ["..."]
-}
-```
+A failed fill returns `result.success: false` and a list of errors. Handler
+exceptions return `{ "success": false, "errors": ["..."] }` directly.
+A missing ID or date, an uncleared procedure, or a failed requested selection
+blocks submission even with warnings off. A standalone line must include a
+catheter. Ultrasound guidance alone is insufficient.
 
 ### `submitCase`
 
-Request:
-
-```json
-{ "action": "submitCase", "data": { "caseId": "...", "date": "M/D/YYYY" } }
-```
-
-Response for a click whose save is not yet confirmed:
-
 ```json
 {
-  "success": false,
-  "attempted": true,
-  "uncertain": true,
-  "errors": []
+  "action": "submitCase",
+  "fillId": "<opaque ID>",
+  "caseId": "CASE-001",
+  "date": "1/15/2024",
+  "anesthesia": "CSE"
 }
 ```
 
-or
+The popup allows one operation at a time. It checks for row and value changes
+after the delay and again after saving Review. The content script requires
+the last successful fill on the same form. It rechecks the destination,
+editable case ID and date, supplied values and procedure selections immediately
+before clicking. Date comparison allows zero padding.
+
+A rejected request or visible validation failure returns
+`{ "success": false, "errors": ["..."] }`. A timeout or exception after the
+click adds `"unconfirmed": true`. Navigation closes the message channel and
+the popup asks the next page for the outcome.
+
+### `submitOutcome`
 
 ```json
-{ "success": false, "attempted": false, "errors": ["..."] }
+{ "action": "submitOutcome", "caseId": "CASE-001" }
 ```
 
-`attempted: false` is returned only when submission was refused before clicking.
-Errors observed after a click retain uncertainty, since they may be stale.
-Both filling and submitting require a `CaseEntry/New` or `CaseEntry/Insert` page
-whose form posts to the same-origin `CaseEntry/Insert` endpoint; an existing-case
-editor is left untouched.
+The popup polls for up to one minute, or three seconds after the tab stops
+loading. A timeout, a blank form alone, another case ID or conflicting messages
+leave the row in Review and pause Beast Mode.
 
-The case window reads `getRecentCases` before submitting and polls it afterward. A
-case is automatically marked submitted only when a new record link appears with the matching
-case ID and date. Navigation, a closed message channel, and the absence of
-validation errors do not confirm a save. An unconfirmed attempt stops bulk
-processing and is persisted as `review` (displayed as Needs review). A recovery
-record in `acgme_caseAttempts` holds the case ID, date, original tab ID, and
-baseline record keys. This record is saved before sending `submitCase`.
-Rechecking reads recent cases without clicking Submit; users may also explicitly
-mark the case saved or return it to pending after checking ACGME. Confirmed saves
-clear their recovery record. Fill-only records use `kind: "manual"` and keep the
-case pending until the user records the manual save. Their instructions identify
-the case to check rather than asserting that it still occupies the ACGME form.
-A failed refill clears the earlier manual-fill action for that case.
-
-### `getRecentCases`
-
-Request: `{ "action": "getRecentCases" }`
-
-Response: `{ "success": true, "cases": [{ "caseId": "...", "date": "...", "key": "..." }] }`
-
-The content script reads ACGME's Last 5 Cases endpoint. `key` identifies the
-server record using its case-log links, excluding display timestamps. Missing
-verification controls, record links, authentication, or an unexpected response
-produce `{ "success": false, "errors": ["..."] }`.
+| Page state                                                                                   | Response                                                       |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| The submitted page is still open                                                             | `{ "pending": true }`                                          |
+| New-case form with a visible save confirmation, no visible errors and a blank or matching ID | `{ "success": true }`                                          |
+| The same ID with visible errors and no confirmation                                          | `{ "success": false, "errors": ["..."] }`                      |
+| Anything else                                                                                | `{ "success": false, "unconfirmed": true, "errors": ["..."] }` |
 
 ### `getAttendingOptions`
 

@@ -1,7 +1,7 @@
 // ACGME Case Entry Form Filler
 // Maps standardized output from Python case-parser to ACGME form codes
 
-import fuzzysort from "fuzzysort";
+import { anesthesiaTechniques } from "../shared/anesthesia.js";
 import {
   NEURAXIAL_BLOCKADE_SITE_AREA,
   normalizeBlockadeSiteText,
@@ -10,7 +10,7 @@ import {
   resolveNeuraxialBlockadeSiteSelections,
   resolvePeripheralBlockadeSiteSelections,
 } from "../shared/blockade-sites.js";
-import { getRecentCases } from "./submission.js";
+import { formatCaseDate } from "../shared/dates.js";
 
 // Patient age category mapping
 const AGE_MAP = {
@@ -42,7 +42,6 @@ const ANESTHESIA_MAP = {
   MAC: "156641",
   Spinal: "1256331",
   Epidural: "1256332",
-  CSE: "156646",
   "PNB Continuous": "156647",
   "PNB Single": "156648",
 };
@@ -56,6 +55,7 @@ const AIRWAY_MAP = {
   LMA: "1256333", // Alias for backwards compatibility
   Mask: "156650",
   DLT: "1256336",
+  "Double Lumen Tube": "1256336",
 };
 
 // Laryngoscopy codes
@@ -98,6 +98,7 @@ const VASCULAR_MAP = {
 const MONITORING_MAP = {
   TEE: "156707",
   Neuromonitoring: "156708",
+  "Electrophysiologic mon": "156708",
   "CSF Drain": "1256341",
 };
 
@@ -179,24 +180,28 @@ function getFieldId(type) {
 
 function setSelectValue(selectId, value) {
   const select = document.getElementById(selectId);
-  if (
-    !select ||
-    select.disabled ||
-    ![...select.options].some((option) => option.value === String(value))
-  ) {
-    console.warn("Select or option not found:", selectId);
+  if (!select || select.matches(":disabled")) {
+    console.warn("Select not found:", selectId);
     return false;
   }
 
+  // Assigning an unknown value would blank the select.
+  if (
+    ![...select.options].some(
+      (option) => option.value === value && !option.matches(":disabled"),
+    )
+  ) {
+    return false;
+  }
   select.value = value;
   select.dispatchEvent(new Event("change", { bubbles: true }));
-  return true;
+  return select.value === value;
 }
 
 function setInputValue(inputId, value) {
   const input = document.getElementById(inputId);
-  if (!input || input.disabled || input.readOnly) {
-    console.warn("Input not found or not editable:", inputId);
+  if (!input || input.matches(":disabled") || input.readOnly) {
+    console.warn("Input not found:", inputId);
     return false;
   }
   input.value = value;
@@ -207,7 +212,7 @@ function setInputValue(inputId, value) {
 
 function checkProcedure(codeId) {
   const input = document.getElementById(String(codeId));
-  if (!input || input.disabled) {
+  if (!input || input.matches(":disabled")) {
     console.warn("Input element not found:", codeId);
     return false;
   }
@@ -219,7 +224,7 @@ function checkProcedure(codeId) {
 
 function checkRadioProcedure(codeId) {
   const radio = document.getElementById(`CaseTypes_${codeId}`);
-  if (!radio || radio.disabled) {
+  if (!radio || radio.matches(":disabled")) {
     console.warn("Radio button not found:", `CaseTypes_${codeId}`);
     return false;
   }
@@ -229,11 +234,30 @@ function checkRadioProcedure(codeId) {
   return radio.checked;
 }
 
+const selectedCodes = [
+  ".cbprocedureid:checked",
+  ...[
+    ...Object.values(DIFFICULT_AIRWAY_MAP),
+    ...Object.values(LIFE_THREATENING_PATHOLOGY_MAP),
+  ].map((code) => `#CaseTypes_${code}:checked`),
+].join(", ");
+
 function uncheckAllProcedures() {
   document.querySelectorAll(".cbprocedureid:checked").forEach((cb) => {
-    cb.click();
+    if (cb.checked) cb.click();
   });
-  return !document.querySelector(".cbprocedureid:checked");
+  // Case type radios are separate from the procedure checkboxes.
+  for (const code of [
+    ...Object.values(DIFFICULT_AIRWAY_MAP),
+    ...Object.values(LIFE_THREATENING_PATHOLOGY_MAP),
+  ]) {
+    const radio = document.getElementById(`CaseTypes_${code}`);
+    if (radio?.checked) {
+      radio.checked = false;
+      radio.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+  return !document.querySelector(selectedCodes);
 }
 
 function getBlockadeSiteOptionsByType(areaLabel) {
@@ -255,263 +279,87 @@ function getBlockadeSiteOptionsByType(areaLabel) {
   return optionsByType;
 }
 
-function checkBlockadeSite(
-  areaLabel,
-  typeLabel,
-  optionsByType = null,
-  warningLabel = "blockade site",
-  shouldWarn = true,
-) {
-  const targetType = normalizeBlockadeSiteText(typeLabel);
-  const option =
-    optionsByType?.get(targetType) ||
-    getBlockadeSiteOptionsByType(areaLabel).get(targetType);
-
-  if (!option || option.disabled) {
-    if (shouldWarn) {
-      console.warn(`${warningLabel} checkbox not found:`, typeLabel);
-    }
-    return false;
-  }
-
-  if (!option.checked) {
-    option.click();
-  }
-
-  return option.checked;
-}
-
-function fillBlockadeSiteSelections({
-  areaLabel,
-  warningLabel,
-  fieldKey,
+function fillBlockadeSiteSelections(
+  area,
+  field,
+  label,
   selectedTypes,
-  result,
-  shouldWarn,
-}) {
-  if (selectedTypes.length === 0) {
-    return [];
+  selectCode,
+) {
+  if (!selectedTypes.length) return;
+  const options = getBlockadeSiteOptionsByType(area);
+  for (const type of new Set(selectedTypes)) {
+    const option = options.get(normalizeBlockadeSiteText(type));
+    selectCode(option?.id, `${field}:${type}`, `${label} ${type}`);
   }
-
-  const optionsByType = getBlockadeSiteOptionsByType(areaLabel);
-  const unmatched = [];
-  const filledTypes = new Set();
-
-  for (const typeLabel of selectedTypes) {
-    if (filledTypes.has(typeLabel)) {
-      continue;
-    }
-
-    if (
-      checkBlockadeSite(
-        areaLabel,
-        typeLabel,
-        optionsByType,
-        warningLabel,
-        shouldWarn,
-      )
-    ) {
-      filledTypes.add(typeLabel);
-      result.filled.push(`${fieldKey}:${typeLabel}`);
-    } else {
-      unmatched.push(typeLabel);
-    }
-  }
-
-  if (unmatched.length > 0 && shouldWarn) {
-    result.warnings.push(
-      `Could not check ${warningLabel} for: ${unmatched.join(", ")}`,
-    );
-  }
-
-  return unmatched;
 }
 
-// Use fuzzysort for fuzzy matching (vendored in bundle).
-// Scores are 0 (worst) to 1 (exact match). fuzzysort already discards names
-// whose characters do not all appear in order, so these gates only have to
-// reject weak and ambiguous matches.
-const MIN_FUZZY_SCORE = 0.35;
-const MIN_FUZZY_MARGIN = 0.15;
-
-// Attending lookup with high-confidence matching only
-function findAttendingId(name, returnAllMatches = false) {
-  const select = document.getElementById("Attendings");
-  if (!select) {
-    return returnAllMatches ? [] : null;
+// Split "Last, First Middle". Accents, punctuation and spaces inside the last
+// name do not count, so "O'Connor-Bailey" is the same as "OConnor Bailey".
+function parseName(text, knownLast = "") {
+  const plain = text
+    .normalize("NFD")
+    .replace(/[^\p{L}\p{N}\s.,]/gu, "")
+    .toLowerCase()
+    .trim();
+  const comma = plain.indexOf(",");
+  const parts = plain
+    .slice(comma + 1)
+    .split(/[\s.,]+/)
+    .filter(Boolean);
+  let last;
+  if (comma >= 0) {
+    last = plain.slice(0, comma).replace(/[\s.]/g, "");
+  } else {
+    last = parts.shift() || "";
+    // An unpunctuated export may spell a compound roster surname as two words.
+    while (parts.length > 1 && knownLast.startsWith(last + parts[0]))
+      last += parts.shift();
   }
-
-  const normalize = (text) =>
-    text.toLowerCase().replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
-
-  const nameNormalized = normalize(name);
-  const matches = [];
-  let exactMatchCount = 0;
-
-  // Extract name parts (expecting "Last, First Middle" but tolerant of spacing)
-  const nameParts = nameNormalized.split(/\s+/).filter(Boolean);
-  const lastName = nameParts[0] || "";
-  const firstName = nameParts[1] || "";
-  const middleName = nameParts[2] || "";
-
-  // Helper to check if a name part could be an initial for another
-  const isInitialFor = (initial, fullName) => {
-    if (!initial || !fullName) {
-      return false;
-    }
-    return initial.length === 1 && fullName.startsWith(initial);
+  return {
+    last,
+    first: parts[0] || "",
+    middle: parts[1] || "",
+    given: parts.join(" "),
   };
+}
 
-  for (const opt of select.options) {
-    if (!opt.value || opt.value === "") {
-      continue;
-    }
-    const optText = opt.text;
-    const optNormalized = normalize(optText);
-    const optParts = optNormalized.split(/\s+/).filter(Boolean);
-    const optLastName = optParts[0] || "";
-    const optFirstName = optParts[1] || "";
-    const optMiddleName = optParts[2] || "";
+function isInitialFor(initial, name) {
+  return initial.length === 1 && name.startsWith(initial);
+}
 
-    // Exact match (normalized)
-    if (optNormalized === nameNormalized) {
-      matches.push({ value: opt.value, text: opt.text, matchType: "exact" });
-      exactMatchCount += 1;
-      if (!returnAllMatches && exactMatchCount > 1) {
-        return null;
-      }
-      continue;
-    }
-
-    // Check for last name + first name match (with middle name/initial flexibility)
-    if (lastName && firstName && optLastName === lastName) {
-      // First name exact match
-      const firstNameMatch = optFirstName === firstName;
-
-      // Check middle name scenarios
-      let middleNameMatch = false;
-      if (!middleName && !optMiddleName) {
-        // Neither has middle name
-        middleNameMatch = true;
-      } else if (middleName && optMiddleName) {
-        // Both have middle names - check if one is initial of other
-        if (middleName === optMiddleName) {
-          middleNameMatch = true;
-        } else if (
-          isInitialFor(middleName, optMiddleName) ||
-          isInitialFor(optMiddleName, middleName)
-        ) {
-          middleNameMatch = true;
-        }
-      } else if (middleName && !optMiddleName) {
-        // Input has middle name but option doesn't - still match
-        middleNameMatch = true;
-      } else if (!middleName && optMiddleName) {
-        // Option has middle name but input doesn't - still match
-        middleNameMatch = true;
-      }
-
-      // Check if first name could be initial match
-      let firstInitialMatch = false;
-      if (
-        !firstNameMatch &&
-        (isInitialFor(firstName, optFirstName) ||
-          isInitialFor(optFirstName, firstName))
-      ) {
-        firstInitialMatch = true;
-      }
-
-      if ((firstNameMatch || firstInitialMatch) && middleNameMatch) {
-        matches.push({
-          value: opt.value,
-          text: opt.text,
-          matchType: firstNameMatch ? "name-match" : "initial-match",
-        });
-      }
-    }
-  }
-
-  if (returnAllMatches) {
-    return matches;
-  }
-
-  // Prioritize exact matches, then name matches, then initial matches
-  const exactMatches = matches.filter((m) => m.matchType === "exact");
-  if (exactMatches.length === 1) {
-    return exactMatches[0].value;
-  }
-
-  const nameMatches = matches.filter((m) => m.matchType === "name-match");
-  if (nameMatches.length === 1) {
-    return nameMatches[0].value;
-  }
-
-  const initialMatches = matches.filter((m) => m.matchType === "initial-match");
-  if (initialMatches.length === 1) {
-    return initialMatches[0].value;
-  }
-
-  // Fallback: Try fuzzy matching. Match against the normalized option text so
-  // punctuation differences ("SMITH, JOHN" vs "smith john") do not cost score.
-  const options = Array.from(select.options)
-    .filter((opt) => opt.value && opt.value !== "")
-    .filter((opt) => {
-      const [candidateLast, candidateFirst, candidateMiddle] = normalize(
-        opt.text,
-      ).split(" ");
-      if (candidateLast !== lastName) return true;
-      if (
-        firstName.length > 1 &&
-        candidateFirst?.length > 1 &&
-        firstName !== candidateFirst
-      )
-        return false;
-      return !(
-        middleName.length > 1 &&
-        candidateMiddle?.length > 1 &&
-        middleName !== candidateMiddle
-      );
-    })
-    .map((opt) => ({
-      value: opt.value,
-      text: opt.text,
-      normalized: normalize(opt.text),
-    }));
-
-  if (options.length === 0) {
+function nameMatch(name, option) {
+  const candidate = parseName(option);
+  const requested = parseName(name, candidate.last);
+  if (!requested.last || !requested.first || requested.last !== candidate.last)
     return null;
-  }
-
-  // fuzzysort scores run 0 (worst) to 1 (exact). Search below the accept
-  // threshold so a near-tie runner-up is still visible to the margin check.
-  const results = fuzzysort.go(nameNormalized, options, {
-    key: "normalized",
-    threshold: MIN_FUZZY_SCORE - MIN_FUZZY_MARGIN,
-    limit: 5, // Only consider top 5 matches
-  });
-
-  if (results.length === 0) {
+  if (requested.given === candidate.given) return "exact";
+  const a = requested.middle;
+  const b = candidate.middle;
+  if (a && b && a !== b && !isInitialFor(a, b) && !isInitialFor(b, a))
     return null;
-  }
-
-  const topMatch = results[0];
-
-  if (topMatch.score < MIN_FUZZY_SCORE) {
-    return null;
-  }
-
-  // Refuse to guess when the runner-up is nearly as good a match
+  if (requested.first === candidate.first) return "name-match";
   if (
-    results.length > 1 &&
-    topMatch.score - results[1].score < MIN_FUZZY_MARGIN
-  ) {
-    return null;
-  }
+    isInitialFor(requested.first, candidate.first) ||
+    isInitialFor(candidate.first, requested.first)
+  )
+    return "initial-match";
+  return null;
+}
 
-  console.log(
-    `Fuzzy match found: "${name}" -> "${topMatch.obj.text}" (${(topMatch.score * 100).toFixed(1)}%)`,
-  );
-  return topMatch.obj.value;
+function findAttendingId(name, returnAllMatches = false) {
+  const matches = [];
+  for (const { value, text } of getAttendingOptions()) {
+    const matchType = nameMatch(name, text);
+    if (matchType) matches.push({ value, text, matchType });
+  }
+  if (returnAllMatches) return matches;
+  for (const matchType of ["exact", "name-match", "initial-match"]) {
+    const found = matches.filter((m) => m.matchType === matchType);
+    if (found.length === 1) return found[0].value;
+    if (found.length > 1) return null;
+  }
+  return null;
 }
 
 // Get available attending options for display
@@ -530,565 +378,405 @@ function getAttendingOptions() {
   return options;
 }
 
-const NEW_CASE_REQUIRED =
-  "Open a new ACGME case entry form in the connected tab, then try again.";
+// Age and comments that this script entered. A second fill on the same page
+// clears them when the new case has none, but keeps values typed in ACGME.
+const previousValues = new WeakMap();
 
-function isNewCaseForm() {
-  if (!/^\/ads\/CaseLogs\/CaseEntry\/(New|Insert)\/?$/i.test(location.pathname))
+function clearPreviousValue(element) {
+  if (element && previousValues.get(element) === element.value) {
+    element.value = "";
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+    previousValues.delete(element);
+  }
+}
+
+// ACGME ignores its own checks on a second click, so each page may send only
+// one case. Going back to a sent page keeps this value.
+let caseSent = false;
+const ALREADY_SENT =
+  "This ACGME page already sent a case. Open a new case form, then try again.";
+
+let lastFill = null;
+const NEW_CASE_REQUIRED =
+  "Open a new ACGME case form before filling or submitting.";
+
+function isInsertAction(action) {
+  if (!action?.trim()) return false;
+  try {
+    const url = new URL(action, document.baseURI);
+    return (
+      url.origin === location.origin &&
+      /^\/ads\/CaseLogs\/CaseEntry\/Insert\/?$/i.test(url.pathname)
+    );
+  } catch {
     return false;
+  }
+}
+
+function newCaseForm() {
+  if (!/^\/ads\/CaseLogs\/CaseEntry\/(New|Insert)\/?$/i.test(location.pathname))
+    return null;
   const form = document.getElementById(getFieldId("caseId"))?.form;
-  if (form?.method.toLowerCase() !== "post") return false;
-  const action = new URL(form.action, location.href);
-  return (
-    action.origin === location.origin &&
-    action.pathname.toLowerCase() === "/ads/caselogs/caseentry/insert"
-  );
+  if (
+    form?.method.toLowerCase() !== "post" ||
+    !isInsertAction(form.getAttribute("action"))
+  )
+    return null;
+  return form;
+}
+
+function sameDay(a, b) {
+  const normalize = (value) => formatCaseDate(value).replace(/\b0(?=\d)/g, "");
+  const day = normalize(a);
+  return day !== "" && day === normalize(b);
+}
+
+// Check the requested controls after page-side change handlers run, and
+// again before clicking. A successful click alone does not establish state.
+function verifyFill({ form, caseId, date, codes, values }) {
+  const idField = document.getElementById(getFieldId("caseId"));
+  const dateField = document.getElementById(getFieldId("date"));
+  if (
+    idField?.form !== form ||
+    idField.readOnly ||
+    idField.matches(":disabled") ||
+    idField.value !== caseId
+  )
+    return "The case ID in ACGME changed or is unavailable. Fill the case again.";
+  if (
+    dateField?.form !== form ||
+    dateField.readOnly ||
+    dateField.matches(":disabled") ||
+    !sameDay(dateField.value, date)
+  )
+    return "The date in ACGME changed or is unavailable. Fill the case again.";
+  for (const [id, value] of values) {
+    const control = document.getElementById(id);
+    if (
+      control?.form !== form ||
+      control.matches(":disabled") ||
+      control.value !== value ||
+      control.selectedOptions?.[0]?.matches(":disabled")
+    )
+      return `Check ${id} in ACGME before submitting.`;
+  }
+  for (const [id, label] of codes) {
+    const input = document.getElementById(id);
+    if (input?.form !== form || !input.checked || input.matches(":disabled"))
+      return `Check ${label} in ACGME before submitting.`;
+  }
+  for (const input of document.querySelectorAll(selectedCodes)) {
+    if (!codes.has(input.id))
+      return "Unexpected procedure selection in ACGME. Fill the case again.";
+  }
+  return null;
 }
 
 function fillCase(caseData) {
-  // Check the actual form action again here: the tab can navigate after readiness.
-  if (!isNewCaseForm())
-    return {
-      success: false,
-      filled: [],
-      warnings: [],
-      errors: [NEW_CASE_REQUIRED],
-    };
-  const shouldWarn = caseData.showWarnings !== false;
+  lastFill = null;
+  const result = { success: false, filled: [], warnings: [], errors: [] };
+  const fail = (error) => {
+    result.errors.push(error);
+    return result;
+  };
+  if (caseSent) return fail(ALREADY_SENT);
+  const form = newCaseForm();
+  if (!form) return fail(NEW_CASE_REQUIRED);
+  const { caseId, date, anesthesia } = caseData;
+  if (!caseId?.trim() || !formatCaseDate(date))
+    return fail("A case ID and valid date are required.");
+  const vascular = tokens(caseData.vascularAccess);
+  if (
+    caseData.isStandaloneLine &&
+    !vascular.some((item) => VASCULAR_MAP[item] && item !== "Ultrasound Guided")
+  )
+    return fail("A standalone line requires a vascular catheter.");
 
-  const result = {
-    success: true,
-    filled: [],
-    warnings: [],
-    errors: [],
+  const codes = new Map();
+  const values = new Map();
+  const warn = (text) => {
+    if (caseData.showWarnings !== false) result.warnings.push(text);
+  };
+  const record = (selected, field, label) => {
+    if (selected) result.filled.push(field);
+    else fail(`Could not set ${label} in ACGME`);
+  };
+  const selectCode = (id, field, label, radio = false) => {
+    const selected =
+      id && (radio ? checkRadioProcedure(id) : checkProcedure(id));
+    if (selected) codes.set(radio ? `CaseTypes_${id}` : id, label);
+    record(selected, field, label);
+  };
+  const selectValue = (id, value, field, label) => {
+    const selected = value && setSelectValue(id, value);
+    if (selected) values.set(id, value);
+    record(selected, field, label);
+    return selected;
   };
 
-  // Clear every case-specific field, including radios that cannot be toggled off by click.
-  if (!uncheckAllProcedures()) {
-    return {
-      ...result,
-      success: false,
-      errors: [
-        "Could not clear a previous selection. Open a fresh ACGME case entry form.",
-      ],
-    };
-  }
-  for (const code of [
-    ...Object.values(DIFFICULT_AIRWAY_MAP),
-    ...Object.values(LIFE_THREATENING_PATHOLOGY_MAP),
-  ]) {
-    const radio = document.getElementById(`CaseTypes_${code}`);
-    if (radio?.checked) {
-      radio.checked = false;
-      radio.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-  }
-  for (const id of [getFieldId("caseId"), getFieldId("date"), "Comments"]) {
-    const input = id && document.getElementById(id);
-    if (input && !setInputValue(id, "") && input.value)
-      result.errors.push(`Could not clear previous value: ${id}`);
-  }
-  for (const id of ["Attendings", "PatientTypes"]) {
-    const select = document.getElementById(id);
-    if (select) {
-      select.value = "";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-  }
+  if (!uncheckAllProcedures())
+    return fail("Could not clear previous procedures. Open a fresh case form.");
+  record(setInputValue(getFieldId("caseId"), caseId), "caseId", "the case ID");
+  record(setInputValue(getFieldId("date"), date), "date", "the date");
 
-  // Set Case ID
-  const caseIdField = getFieldId("caseId");
-  if (caseIdField && caseData.caseId) {
-    if (setInputValue(caseIdField, caseData.caseId)) {
-      result.filled.push("caseId");
-    }
-  }
-
-  // Set Date
-  const dateField = getFieldId("date");
-  if (dateField && caseData.date) {
-    if (setInputValue(dateField, caseData.date)) {
-      result.filled.push("date");
-    }
-  }
-
-  // Set Institution
   if (caseData.institution) {
-    const instId =
-      INSTITUTION_MAP[caseData.institution] || caseData.institution;
-    if (setSelectValue("Institutions", instId)) {
-      result.filled.push("institution");
-    }
+    const id = INSTITUTION_MAP[caseData.institution] || caseData.institution;
+    selectValue(
+      "Institutions",
+      id,
+      "institution",
+      `institution ${caseData.institution}`,
+    );
   }
 
-  // Set Attending with improved lookup
-  let attendingSet = false;
-  if (caseData.attending) {
-    const attId = findAttendingId(caseData.attending);
-    if (attId) {
-      if (setSelectValue("Attendings", attId)) {
-        result.filled.push("attending");
-        attendingSet = true;
-      }
-    } else {
-      // Try high-confidence matches only (unique prefix match)
-      const matches = findAttendingId(caseData.attending, true).filter(
-        (m) => m.matchType !== "exact",
-      );
-      if (matches.length === 1) {
-        if (setSelectValue("Attendings", matches[0].value)) {
-          result.filled.push("attending");
-          if (shouldWarn) {
-            result.warnings.push(
-              `Attending "${caseData.attending}" not found exactly, used "${matches[0].text}"`,
-            );
-          }
-          attendingSet = true;
-        }
-      }
-    }
-  }
-
-  // Use default attending if not set
-  if (!attendingSet && caseData.defaultAttending) {
-    const attId = findAttendingId(caseData.defaultAttending);
-    if (attId) {
-      if (setSelectValue("Attendings", attId)) {
-        result.filled.push("attending");
-        if (shouldWarn) {
-          result.warnings.push(
-            `Used default attending: ${caseData.defaultAttending}`,
-          );
-        }
-        attendingSet = true;
-      }
-    }
-  }
-
-  // Fall back to FACULTY, FACULTY if still not set
-  if (!attendingSet) {
-    const facultyId = findAttendingId("FACULTY, FACULTY");
-    if (facultyId) {
-      if (setSelectValue("Attendings", facultyId)) {
-        result.filled.push("attending");
-        if (shouldWarn) {
-          result.warnings.push(
-            `Attending "${caseData.attending || "(none)"}" not found, used FACULTY, FACULTY`,
-          );
-        }
-      }
-    } else {
-      if (shouldWarn) {
-        result.warnings.push(
-          `Could not set attending - no matching option found`,
+  const requested = caseData.attending;
+  const matched = requested && findAttendingId(requested);
+  const fallback =
+    caseData.defaultAttending &&
+    !matched &&
+    findAttendingId(caseData.defaultAttending);
+  const attending = matched || fallback || findAttendingId("FACULTY, FACULTY");
+  if (attending) {
+    if (selectValue("Attendings", attending, "attending", "attending")) {
+      const text =
+        document.getElementById("Attendings").selectedOptions[0].text;
+      if (!matched) {
+        warn(
+          `No single match for attending "${requested || "(none)"}", used ${fallback ? "default " : ""}${text}`,
         );
+      } else if (nameMatch(requested, text) === "initial-match") {
+        warn(`Attending "${requested}" matched to "${text}"`);
       }
     }
+  } else {
+    setSelectValue("Attendings", "");
+    const message = "Could not set attending - no matching option found";
+    if (requested || caseData.defaultAttending) fail(message);
+    else warn(message);
   }
 
-  // Set Patient Age
+  const age = document.getElementById("PatientTypes");
   if (caseData.ageCategory) {
-    const ageKey = caseData.ageCategory.charAt(0).toLowerCase();
-    const ageId = AGE_MAP[ageKey];
-    if (ageId) {
-      if (setSelectValue("PatientTypes", ageId)) {
-        result.filled.push("age");
-      }
-    }
-  }
-
-  // Set Comments
-  if (caseData.comments) {
-    const commentsContainer = document.getElementById("commentsContainer");
-    if (commentsContainer && !commentsContainer.classList.contains("show")) {
-      commentsContainer.classList.add("show");
-    }
-    if (setInputValue("Comments", caseData.comments)) {
-      result.filled.push("comments");
-    }
-  }
-
-  // Set ASA Status
-  if (caseData.asa) {
-    const asaCode = ASA_MAP[caseData.asa.toString().toUpperCase()];
-    if (asaCode) {
-      console.log("Checking ASA:", caseData.asa, "-> code", asaCode);
-      if (checkProcedure(asaCode)) {
-        result.filled.push("asa");
-      }
-    }
-  }
-
-  // Set Anesthesia Type
-  if (caseData.anesthesia) {
-    const code = ANESTHESIA_MAP[caseData.anesthesia];
-    if (code) {
-      console.log("Checking Anesthesia:", caseData.anesthesia, "-> code", code);
-      if (checkProcedure(code)) {
-        result.filled.push("anesthesia");
-      }
-    }
-  }
-
-  const neuraxialBlockadeSelection =
-    resolveNeuraxialBlockadeSiteSelections(caseData);
-  fillBlockadeSiteSelections({
-    areaLabel: NEURAXIAL_BLOCKADE_SITE_AREA,
-    warningLabel: "neuraxial block site",
-    fieldKey: "neuraxialBlockadeSite",
-    selectedTypes: neuraxialBlockadeSelection.selectedTypes,
-    result,
-    shouldWarn,
-  });
-  if (neuraxialBlockadeSelection.unmappedTokens.length > 0 && shouldWarn) {
-    result.warnings.push(
-      `Could not map neuraxial block site for: ${neuraxialBlockadeSelection.unmappedTokens.join(", ")}`,
+    const ageId = AGE_MAP[caseData.ageCategory.charAt(0).toLowerCase()];
+    if (selectValue("PatientTypes", ageId, "age", "age"))
+      previousValues.set(age, ageId);
+  } else {
+    clearPreviousValue(age);
+    warn(
+      `Age not set. ACGME has "${age?.selectedOptions[0]?.text.trim() || "none"}"`,
     );
   }
 
-  const peripheralBlockadeSelection =
-    resolvePeripheralBlockadeSiteSelections(caseData);
-  fillBlockadeSiteSelections({
-    areaLabel: PERIPHERAL_NERVE_BLOCKADE_SITE_AREA,
-    warningLabel: "peripheral block site",
-    fieldKey: "peripheralBlock",
-    selectedTypes: peripheralBlockadeSelection.selectedTypes,
-    result,
-    shouldWarn,
-  });
-  if (peripheralBlockadeSelection.mappedToOther.length > 0 && shouldWarn) {
-    result.warnings.push(
-      `Mapped peripheral block site to "${OTHER_PERIPHERAL_NERVE_BLOCKADE_SITE}" for: ${peripheralBlockadeSelection.mappedToOther.join(", ")}`,
-    );
-  }
-
-  // Set Airway Management (semicolon-separated from Python tool)
-  if (caseData.airway) {
-    caseData.airway.split(";").forEach((item) => {
-      item = item.trim();
-      if (!item) {
-        return;
-      }
-
-      // Check airway device
-      if (AIRWAY_MAP[item]) {
-        console.log(
-          "Checking Airway device:",
-          item,
-          "-> code",
-          AIRWAY_MAP[item],
-        );
-        if (checkProcedure(AIRWAY_MAP[item])) {
-          result.filled.push(`airway:${item}`);
-        }
-      }
-
-      // Check laryngoscopy type
-      if (LARYNGOSCOPY_MAP[item]) {
-        console.log(
-          "Checking Laryngoscopy:",
-          item,
-          "-> code",
-          LARYNGOSCOPY_MAP[item],
-        );
-        if (checkProcedure(LARYNGOSCOPY_MAP[item])) {
-          result.filled.push(`laryngoscopy:${item}`);
-        }
-      }
-    });
-  }
-
-  // Set Procedure Category
-  const procCat = caseData.procedureCategory;
-  if (procCat && procCat !== "Other (procedure cat)") {
-    const code = PROCEDURE_CAT_MAP[procCat];
-    if (code) {
-      console.log("Checking Procedure Cat:", procCat, "-> code", code);
-      if (checkProcedure(code)) {
-        result.filled.push("procedureCategory");
-      }
+  const comments = document.getElementById("Comments");
+  if (caseData.comments === "") {
+    clearPreviousValue(comments);
+  } else if (caseData.comments) {
+    document.getElementById("commentsContainer")?.classList.add("show");
+    const written = setInputValue("Comments", caseData.comments);
+    record(written, "comments", "comments");
+    if (written) {
+      previousValues.set(comments, caseData.comments);
+      values.set("Comments", caseData.comments);
     }
   }
 
-  // Determine if cardiac case for auto-checks
-  const isCardiac =
-    procCat === "Cardiac with CPB" || procCat === "Cardiac without CPB";
+  if (caseData.asa)
+    selectCode(
+      ASA_MAP[String(caseData.asa).toUpperCase()],
+      "asa",
+      `ASA ${caseData.asa}`,
+    );
+  if (anesthesia) {
+    const start = result.errors.length;
+    for (const technique of anesthesiaTechniques(anesthesia)) {
+      const id = ANESTHESIA_MAP[technique];
+      if (id && checkProcedure(id)) codes.set(id, technique);
+      else fail(`Could not set ${technique} in ACGME`);
+    }
+    if (result.errors.length === start) result.filled.push("anesthesia");
+  }
 
-  // Check if cardiac auto-fill is enabled (default true for backwards compatibility)
-  const cardiacAutoFill = caseData.cardiacAutoFill !== false;
-
-  // For cardiac cases, optionally auto-check standard monitoring/access
-  if (isCardiac && cardiacAutoFill) {
-    console.log(
-      "Cardiac case - auto-checking TEE, arterial, central, ultrasound, PA catheter",
+  const neuraxial = resolveNeuraxialBlockadeSiteSelections(caseData);
+  fillBlockadeSiteSelections(
+    NEURAXIAL_BLOCKADE_SITE_AREA,
+    "neuraxialBlockadeSite",
+    "neuraxial block site",
+    neuraxial.selectedTypes,
+    selectCode,
+  );
+  if (neuraxial.unmappedTokens.length)
+    warn(
+      `Could not map neuraxial block site for: ${neuraxial.unmappedTokens.join(", ")}`,
+    );
+  const peripheral = resolvePeripheralBlockadeSiteSelections(caseData);
+  fillBlockadeSiteSelections(
+    PERIPHERAL_NERVE_BLOCKADE_SITE_AREA,
+    "peripheralBlock",
+    "peripheral block site",
+    peripheral.selectedTypes,
+    selectCode,
+  );
+  if (peripheral.mappedToOther.length)
+    warn(
+      `Mapped peripheral block site to "${OTHER_PERIPHERAL_NERVE_BLOCKADE_SITE}" for: ${peripheral.mappedToOther.join(", ")}`,
     );
 
-    // Only add items not already in the data
-    const existingVascular = (caseData.vascularAccess || "").toLowerCase();
-    const existingMonitoring = (caseData.monitoring || "").toLowerCase();
-
-    // Each entry is skipped when the case data already specifies it
-    const cardiacDefaults = [
-      ["cardiac:TEE", MONITORING_MAP.TEE, !existingMonitoring.includes("tee")],
-      [
-        "cardiac:Arterial",
-        VASCULAR_MAP["Arterial Catheter"],
-        !existingVascular.includes("arterial"),
-      ],
-      [
-        "cardiac:Central",
-        VASCULAR_MAP["Central Venous Catheter"],
-        !existingVascular.includes("central"),
-      ],
-      [
-        "cardiac:Ultrasound",
-        VASCULAR_MAP["Ultrasound Guided"],
-        !existingVascular.includes("ultrasound"),
-      ],
-      [
-        "cardiac:PA",
-        VASCULAR_MAP["PA Catheter"],
-        !existingVascular.includes("pa catheter"),
-      ],
-    ];
-
-    for (const [fieldKey, code, shouldCheck] of cardiacDefaults) {
-      if (shouldCheck && checkProcedure(code)) {
-        result.filled.push(fieldKey);
-      }
-    }
+  for (const item of tokens(caseData.airway)) {
+    const scope = LARYNGOSCOPY_MAP[item] ? "laryngoscopy" : "airway";
+    selectCode(
+      LARYNGOSCOPY_MAP[item] || AIRWAY_MAP[item],
+      `${scope}:${item}`,
+      item,
+    );
   }
-
-  // Intrathoracic cases: default to DLT when airway data does not already specify it
-  const isThoracic = procCat === "Intrathoracic non-cardiac";
-  if (isThoracic) {
-    const existingAirway = (caseData.airway || "").toLowerCase();
-    if (!existingAirway.includes("dlt")) {
-      if (checkProcedure(AIRWAY_MAP.DLT)) {
-        result.filled.push("thoracic:DLT");
-      }
-    }
-  }
-
-  // Always check vascular access from data (for both cardiac and non-cardiac)
-  if (caseData.vascularAccess) {
-    caseData.vascularAccess.split(";").forEach((item) => {
-      item = item.trim();
-      if (item && VASCULAR_MAP[item]) {
-        console.log("Checking Vascular:", item, "-> code", VASCULAR_MAP[item]);
-        if (checkProcedure(VASCULAR_MAP[item])) {
-          result.filled.push(`vascular:${item}`);
-        }
-      }
-    });
-  }
-
-  // Set Monitoring
-  if (caseData.monitoring) {
-    caseData.monitoring.split(";").forEach((item) => {
-      item = item.trim();
-      if (!item) {
-        return;
-      }
-
-      if (MONITORING_MAP[item]) {
-        console.log(
-          "Checking Monitoring:",
-          item,
-          "-> code",
-          MONITORING_MAP[item],
-        );
-        if (checkProcedure(MONITORING_MAP[item])) {
-          result.filled.push(`monitoring:${item}`);
-        }
-      }
-    });
-  }
-
-  // Set Difficult Airway Management
-  if (caseData.difficultAirway) {
-    const code = DIFFICULT_AIRWAY_MAP[caseData.difficultAirway];
-    if (code) {
-      console.log(
-        "Checking Difficult Airway:",
-        caseData.difficultAirway,
-        "-> code",
-        code,
-      );
-      if (checkRadioProcedure(code)) {
-        result.filled.push(`difficultAirway:${caseData.difficultAirway}`);
-      }
-    }
-  }
-
-  // Set Life-Threatening Pathology
-  // Auto-check Non-Trauma for 5E cases if setting enabled
-  const isFiveE =
-    caseData.asa && caseData.asa.toString().toUpperCase() === "5E";
-  let pathologyToCheck = caseData.lifeThreateningPathology;
-
-  if (
-    caseData.auto5EPathology !== false &&
-    isFiveE &&
-    !Object.hasOwn(caseData, "lifeThreateningPathology")
-  ) {
-    pathologyToCheck = "Non-Trauma";
-    if (shouldWarn) {
-      result.warnings.push(
-        "Automatically checked Non-Trauma Life-Threatening Pathology for 5E case",
-      );
-    }
-  }
-
-  if (pathologyToCheck) {
-    const code = LIFE_THREATENING_PATHOLOGY_MAP[pathologyToCheck];
-    if (code) {
-      console.log(
-        "Checking Life-Threatening Pathology:",
-        pathologyToCheck,
-        "-> code",
-        code,
-      );
-      if (checkRadioProcedure(code)) {
-        result.filled.push(`lifeThreateningPathology:${pathologyToCheck}`);
-      }
-    }
-  }
-
-  const requiredFields = ["caseId", "date", "attending"];
-  for (const [input, field] of [
-    ["ageCategory", "age"],
-    ["institution", "institution"],
-    ["asa", "asa"],
-    ["anesthesia", "anesthesia"],
-    ["comments", "comments"],
+  const category = caseData.procedureCategory;
+  if (category && category !== "Other (procedure cat)")
+    selectCode(PROCEDURE_CAT_MAP[category], "procedureCategory", category);
+  for (const item of vascular)
+    selectCode(VASCULAR_MAP[item], `vascular:${item}`, item);
+  for (const item of tokens(caseData.monitoring))
+    selectCode(MONITORING_MAP[item], `monitoring:${item}`, item);
+  for (const [key, map] of [
+    ["difficultAirway", DIFFICULT_AIRWAY_MAP],
+    ["lifeThreateningPathology", LIFE_THREATENING_PATHOLOGY_MAP],
   ]) {
-    if (caseData[input]) requiredFields.push(field);
+    const value = caseData[key];
+    if (value) selectCode(map[value], `${key}:${value}`, value, true);
   }
-  if (procCat && procCat !== "Other (procedure cat)")
-    requiredFields.push("procedureCategory");
-  for (const [input, field] of [
-    ["airway", "airway"],
-    ["vascularAccess", "vascular"],
-    ["monitoring", "monitoring"],
-    ["difficultAirway", "difficultAirway"],
-    ["lifeThreateningPathology", "lifeThreateningPathology"],
-  ]) {
-    for (const value of (caseData[input] || "")
-      .split(";")
-      .map((item) => item.trim())
-      .filter(Boolean)) {
-      const prefix =
-        input === "airway" && LARYNGOSCOPY_MAP[value] ? "laryngoscopy" : field;
-      requiredFields.push(`${prefix}:${value}`);
-    }
-  }
-  for (const value of neuraxialBlockadeSelection.selectedTypes)
-    requiredFields.push(`neuraxialBlockadeSite:${value}`);
-  for (const value of peripheralBlockadeSelection.selectedTypes)
-    requiredFields.push(`peripheralBlock:${value}`);
-  if (neuraxialBlockadeSelection.unmappedTokens.length)
-    result.errors.push(
-      `Could not map neuraxial block site: ${neuraxialBlockadeSelection.unmappedTokens.join(", ")}`,
-    );
-  for (const field of requiredFields) {
-    if (!result.filled.includes(field))
-      result.errors.push(`Could not fill required field: ${field}`);
-  }
-  result.success = result.errors.length === 0;
+
+  if (result.errors.length) return result;
+  const fill = { form, caseId, date, anesthesia, codes, values };
+  const error = verifyFill(fill);
+  if (error) return fail(error);
+  result.success = true;
+  result.fillId = crypto.randomUUID();
+  lastFill = { ...fill, fillId: result.fillId };
   return result;
 }
 
+function tokens(value) {
+  return (value || "")
+    .split(";")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+const FORM_ERRORS =
+  ".field-validation-error, .validation-summary-errors, #clienterrors .alert-danger";
+
+function visibleMessages(selector) {
+  const messages = new Set();
+  for (const el of document.querySelectorAll(selector)) {
+    if (
+      el.closest("[hidden], [aria-hidden=true]") ||
+      !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+    )
+      continue;
+    // biome-ignore lint/performance/useDomNodeTextContent: Hidden child text must not confirm a save.
+    const text = el.innerText.trim();
+    if (text) messages.add(text);
+  }
+  return [...messages];
+}
+
 function getVisibleErrors() {
-  // jQuery unobtrusive validation field errors and summary, plus Bootstrap
-  // danger alerts added by appendAlert() (used for "At least 1 selection is
-  // required" and other client-side errors on this form).
-  const errorEls = document.querySelectorAll(
-    ".field-validation-error, .validation-summary-errors, #clienterrors .alert-danger",
-  );
-  const errors = [];
-  for (const el of errorEls) {
-    const text = el.textContent.trim();
-    if (text && el.offsetParent !== null) {
-      errors.push(text);
+  return visibleMessages(FORM_ERRORS);
+}
+
+async function submitCase({ fillId, caseId, date, anesthesia }) {
+  const refuse = (message) => ({ success: false, errors: [message] });
+  if (caseSent) return refuse(ALREADY_SENT);
+  const form = newCaseForm();
+  if (!form) return refuse(NEW_CASE_REQUIRED);
+  if (
+    !lastFill ||
+    lastFill.form !== form ||
+    lastFill.fillId !== fillId ||
+    lastFill.caseId !== caseId ||
+    !sameDay(lastFill.date, date) ||
+    lastFill.anesthesia !== anesthesia
+  ) {
+    return refuse(
+      "The ACGME form changed. Fill this case again before submitting.",
+    );
+  }
+  const error = verifyFill(lastFill);
+  if (error) return refuse(error);
+
+  const submitBtn =
+    form.querySelector("#submitButton") ||
+    form.querySelector("#btnSave") ||
+    form.querySelector('button[type="submit"], input[type="submit"]');
+  if (!submitBtn) return refuse("Submit button not found.");
+  if (
+    submitBtn.form !== form ||
+    submitBtn.type !== "submit" ||
+    submitBtn.matches(":disabled, [aria-disabled=true]") ||
+    (submitBtn.hasAttribute("formaction") &&
+      !isInsertAction(submitBtn.getAttribute("formaction"))) ||
+    (submitBtn.hasAttribute("formmethod") &&
+      submitBtn.getAttribute("formmethod").toLowerCase() !== "post")
+  ) {
+    return refuse("The ACGME Submit button is not available.");
+  }
+
+  // Clear old errors so only new ones count. ACGME writes field errors into
+  // the list inside its summary, so keep that list.
+  for (const el of document.querySelectorAll(FORM_ERRORS)) {
+    (el.querySelector("ul") ?? el).replaceChildren();
+  }
+
+  lastFill = null;
+  caseSent = true;
+  submitBtn.click();
+
+  // An accepted case makes ACGME load another page, which ends this script. The
+  // popup then asks that page for the result with "submitOutcome".
+  for (let waited = 0; waited < 60000; waited += 250) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const errors = getVisibleErrors();
+    if (errors.length > 0) {
+      console.warn("Validation errors detected after submit:", errors);
+      caseSent = false;
+      return { success: false, errors };
     }
   }
-  return [...new Set(errors)];
-}
 
-function getSubmitButton() {
-  return (
-    document.getElementById("submitButton") ||
-    document.getElementById("btnSave") ||
-    document.querySelector('button[type="submit"]') ||
-    document.querySelector('input[type="submit"]') ||
-    document.querySelector(".btn-save") ||
-    document.querySelector('[onclick*="Save"]') ||
-    document.querySelector('[onclick*="save"]')
-  );
-}
-
-async function submitCase(expectedCase) {
-  if (!isNewCaseForm())
-    return { success: false, attempted: false, errors: [NEW_CASE_REQUIRED] };
-  if (
-    expectedCase &&
-    ["caseId", "date"].some((field) =>
-      field === "date"
-        ? document
-            .getElementById(getFieldId(field))
-            ?.value.replace(/\b0+(\d)/g, "$1") !==
-          expectedCase[field]?.replace(/\b0+(\d)/g, "$1")
-        : document.getElementById(getFieldId(field))?.value !==
-          expectedCase[field],
-    )
-  ) {
-    return {
-      success: false,
-      attempted: false,
-      errors: [
-        "The ACGME form changed since it was filled. Fill the case again.",
-      ],
-    };
-  }
-  // Primary selector matches the actual ACGME submit button id; fallbacks
-  // are kept in case the page structure changes.
-  const submitBtn = getSubmitButton();
-
-  if (!submitBtn) {
-    console.error("Submit button not found");
-    console.log("Available buttons:", document.querySelectorAll("button"));
-    return {
-      success: false,
-      attempted: false,
-      errors: ["Submit button not found."],
-    };
-  }
-
-  if (
-    submitBtn.disabled ||
-    submitBtn.matches(":disabled") ||
-    submitBtn.getAttribute("aria-disabled") === "true"
-  ) {
-    return {
-      success: false,
-      attempted: false,
-      errors: ["Submit button is disabled."],
-    };
-  }
-  submitBtn.click();
-  console.log("Submit button clicked");
-
-  // A click is only an attempt. The popup verifies a new server-side case after navigation.
-  await new Promise((resolve) => setTimeout(resolve, 500));
-
-  // Visible errors can predate this click. They are context, not proof that
-  // the request was rejected; only a pre-click refusal is safe to retry.
   return {
     success: false,
-    attempted: true,
-    uncertain: true,
-    errors: getVisibleErrors(),
+    unconfirmed: true,
+    errors: ["ACGME did not respond within a minute."],
+  };
+}
+
+// The page that follows a submit reports what happened to the case.
+function submitOutcome(caseId) {
+  if (caseSent) return { pending: true };
+  const errors = visibleMessages(`${FORM_ERRORS}, .alert-danger`);
+  const field = newCaseForm() && document.getElementById(getFieldId("caseId"));
+  const confirmed = visibleMessages(".alert-success").some(
+    (text) =>
+      /^(?:successfully )?saved(?: successfully)?[.!]?$/i.test(text) ||
+      /^(?:the |your )?case(?: log| entry)? (?:has been |was )?(?:successfully )?(?:saved|created|added|submitted|inserted|recorded)(?: successfully)?[.!]?$/i.test(
+        text,
+      ),
+  );
+  if (errors.length && !confirmed && field?.value === caseId)
+    return { success: false, errors };
+  if (
+    !errors.length &&
+    confirmed &&
+    field &&
+    (!field.value || field.value === caseId)
+  )
+    return { success: true };
+  // Navigation, an empty form, or contradictory alerts cannot prove a save.
+  return {
+    success: false,
+    unconfirmed: true,
+    errors: errors.length
+      ? errors
+      : ["ACGME did not show whether it saved the case."],
   };
 }
 
@@ -1104,49 +792,19 @@ if (import.meta.env.MODE === "test") {
     getAttendingOptions,
     fillCase,
     submitCase,
+    submitOutcome,
     getVisibleErrors,
     handleMessage,
+    resetCaseSentForTests: () => {
+      caseSent = false;
+      lastFill = null;
+    },
   };
 }
 
 // Handles messages from the popup. Returning true keeps the message channel
 // open so sendResponse can be called asynchronously.
 function handleMessage(message, _sender, sendResponse) {
-  if (message.action === "getPageState") {
-    if (
-      document.getElementById(getFieldId("caseId"))?.form &&
-      !isNewCaseForm()
-    ) {
-      sendResponse({
-        success: false,
-        ready: false,
-        blocked: true,
-        errors: [NEW_CASE_REQUIRED],
-      });
-      return true;
-    }
-    const ready = [
-      getFieldId("caseId"),
-      getFieldId("date"),
-      "Attendings",
-    ].every((id) => {
-      const field = document.getElementById(id);
-      return field && !field.matches(":disabled");
-    });
-    const button = getSubmitButton();
-    sendResponse({
-      success: true,
-      ready: Boolean(
-        isNewCaseForm() &&
-          ready &&
-          button &&
-          !button.matches(":disabled") &&
-          button.getAttribute("aria-disabled") !== "true",
-      ),
-    });
-    return true;
-  }
-
   if (message.action === "fillCase") {
     try {
       const result = fillCase(message.data);
@@ -1158,26 +816,22 @@ function handleMessage(message, _sender, sendResponse) {
     return true;
   }
 
-  if (message.action === "getRecentCases") {
-    getRecentCases()
-      .then((cases) => sendResponse({ success: true, cases }))
-      .catch((error) =>
-        sendResponse({ success: false, errors: [error.message] }),
-      );
-    return true;
-  }
-
   if (message.action === "submitCase") {
-    submitCase(message.data)
+    submitCase(message)
       .then((result) => sendResponse(result))
       .catch((error) => {
         console.error("Error submitting case:", error);
         sendResponse({
           success: false,
-          uncertain: true,
+          unconfirmed: caseSent,
           errors: [error.message],
         });
       });
+    return true;
+  }
+
+  if (message.action === "submitOutcome") {
+    sendResponse(submitOutcome(message.caseId));
     return true;
   }
 

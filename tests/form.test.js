@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { Form } from "../src/popup/form.js";
 import { State } from "../src/popup/state.js";
+import { resolveNeuraxialBlockadeSiteSelections } from "../src/shared/blockade-sites.js";
 
 function buildFormDOM() {
   document.body.innerHTML = `
@@ -18,14 +19,18 @@ function buildFormDOM() {
       <option value="1">ASA 1</option>
       <option value="2">ASA 2</option>
       <option value="2E">ASA 2E</option>
-      <option value="5E">ASA 5E</option>
     </select>
     <select id="anesthesia">
       <option value="">Select</option>
       <option value="GA">GA</option>
       <option value="mac">MAC</option>
-      <option value="PNB Single">PNB Single</option>
       <option value="Spinal">Spinal</option>
+      <option value="Epidural">Epidural</option>
+      <option value="PNB Single">PNB Single</option>
+      <option value="PNB Continuous">PNB Continuous</option>
+      <option value="CSE">CSE (Spinal + Epidural)</option>
+      <option value="GA; CSE">GA + CSE</option>
+      <option value="GA; Epidural">GA + Epidural</option>
     </select>
     <select id="procedureCategory">
       <option value="">Select</option>
@@ -101,6 +106,11 @@ describe("Form", () => {
   // -------------------------------------------------------------------------
 
   describe("setSelect()", () => {
+    it.each(["C", "CSE attempt"])("does not expand %s into a CSE", (label) => {
+      expect(Form.setSelect("anesthesia", label).type).toBe("none");
+      expect(Form.getData().anesthesia).toBe("");
+    });
+
     it("returns none when element not found", () => {
       const result = Form.setSelect("nonexistent", "val");
       expect(result.type).toBe("none");
@@ -282,15 +292,16 @@ describe("Form", () => {
 
   describe("validate()", () => {
     beforeEach(() => {
-      document.getElementById("caseId").value = "C1";
-      document.getElementById("date").value = "1/15/2024";
+      document.getElementById("caseId").value = "A";
+      document.getElementById("date").value = "01/15/2024";
     });
-    it("returns invalid when attending is missing and no default", () => {
+
+    it("warns about a missing attending when there is no default", () => {
       State.settings.defaultAttending = "";
       document.getElementById("attending").value = "";
       const result = Form.validate();
-      expect(result.isValid).toBe(false);
-      expect(result.missing).toContain("Attending");
+      expect(result.isValid).toBe(true);
+      expect(result.warnings).toContain("Attending");
     });
 
     it("is valid when default attending is set even if form field is empty", () => {
@@ -324,11 +335,13 @@ describe("Form", () => {
 
     it("is valid and has no warnings when all fields filled", () => {
       document.getElementById("attending").value = "SMITH, JOHN";
+      document.getElementById("ageCategory").value = "Adult";
       document.getElementById("asa").value = "2";
       document.getElementById("anesthesia").value = "GA";
       document.getElementById("procedureCategory").value = "Cardiac with CPB";
       const result = Form.validate();
       expect(result.isValid).toBe(true);
+      expect(result.warnings).toEqual([]);
       expect(result.hasWarnings).toBe(false);
     });
   });
@@ -439,6 +452,20 @@ describe("Form", () => {
       ).toBe(false);
     });
 
+    it("fills the block site when the technique is typed in capitals", () => {
+      Form.populate({ anesthesia: "EPIDURAL", comments: "Block: Lumbar" });
+
+      expect(Form.getData()).toMatchObject({
+        anesthesia: "Epidural",
+        neuraxialBlockadeSite: "Lumbar",
+      });
+      expect(
+        document
+          .getElementById("neuraxialBlockadeSection")
+          .classList.contains("hidden"),
+      ).toBe(false);
+    });
+
     it("populates derived neuraxial blockade site selections from comments", () => {
       Form.populate({
         caseId: "C-005",
@@ -473,6 +500,27 @@ describe("Form", () => {
   // getData
   // -------------------------------------------------------------------------
 
+  it.each([
+    ["DPE", "Epidural"],
+    ["GA; DPE", "GA; Epidural"],
+    ["GA; CSE", "GA; CSE"],
+    ["CSE", "CSE"],
+  ])(
+    "restores %s with the block site and airway intact",
+    (source, expected) => {
+      Form.populate({
+        anesthesia: source,
+        primaryBlock: "Lumbar",
+        airway: "Nasal ETT",
+      });
+      expect(Form.getData()).toMatchObject({
+        anesthesia: expected,
+        neuraxialBlockadeSite: "Lumbar",
+        airway: "Nasal ETT",
+      });
+    },
+  );
+
   describe("getData()", () => {
     it("returns all form field values including settings", () => {
       document.getElementById("caseId").value = "TEST-001";
@@ -483,8 +531,6 @@ describe("Form", () => {
       expect(data.caseId).toBe("TEST-001");
       expect(data.attending).toBe("SMITH");
       expect(data.institution).toBe("CHOP");
-      expect(data.cardiacAutoFill).toBe(true);
-      expect(data.auto5EPathology).toBe(true);
       expect(data.neuraxialBlockadeSite).toBe("");
       expect(data.peripheralNerveBlockadeSite).toBe("");
     });
@@ -514,4 +560,18 @@ describe("Form", () => {
       expect(data.peripheralNerveBlockadeSite).toBe("");
     });
   });
+});
+
+it.each([
+  ["T 1-7", "T 1-7"],
+  ["T1-T7", "T 1-7"],
+  ["T 8-12", "T 8-12"],
+  ["thoracic 8 to 12", "T 8-12"],
+])("selects the neuraxial site for an imported %s", (token, site) => {
+  expect(
+    resolveNeuraxialBlockadeSiteSelections({
+      anesthesia: "Epidural",
+      primaryBlock: token,
+    }),
+  ).toEqual({ selectedTypes: [site], unmappedTokens: [] });
 });

@@ -2,45 +2,43 @@
  * Case navigation logic
  */
 
-import { DOM, STATUS_LABELS, STATUS_TYPES } from "./constants.js";
+import { DOM, STATUS_TYPES } from "./constants.js";
 import { Form } from "./form.js";
 import { State } from "./state.js";
 import { Storage } from "./storage.js";
 import { UI } from "./ui.js";
 
 export const Navigation = {
+  revision: 0,
   goToCase(index) {
     if (index < 0 || index >= State.cases.length) {
       return;
     }
 
+    this.revision++;
     Form.saveCurrent();
     State.currentIndex = index;
     Form.populate(State.getCurrentCase());
     this.update();
-    if (!UI.operationActive) UI.hideStatus();
+    UI.hideStatus();
     Storage.saveState();
   },
 
   goToNextPending() {
     const nextIndex = State.findNextPending(State.currentIndex);
     if (nextIndex === null) {
-      const stats = State.getStats();
-      UI.showStatus(
-        stats.review
-          ? `${stats.review} case(s) still need review.`
-          : stats.pending
-            ? "This is the last pending case."
-            : "All cases have been processed!",
-        stats.review ? "warning" : "success",
-      );
+      const notice = UI.reviewNotice();
+      if (notice) {
+        UI.showStatus(notice, "warning");
+      } else {
+        UI.showStatus("All cases have been processed!", "success");
+      }
     } else {
       this.goToCase(nextIndex);
     }
   },
 
   update() {
-    Form.updateStatusBadge();
     UI.get(DOM.currentIndex).textContent = (State.currentIndex + 1).toString();
     UI.get(DOM.totalCount).textContent = State.cases.length.toString();
     UI.get(DOM.currentIndexBottom).textContent = (
@@ -48,15 +46,19 @@ export const Navigation = {
     ).toString();
     UI.get(DOM.totalCountBottom).textContent = State.cases.length.toString();
 
+    this.updateButtons();
+    this.updateJumpDropdown();
+    UI.updateStats();
+    Form.updateStatusBadge();
+  },
+
+  updateButtons() {
+    if (State.operation) return;
     UI.get(DOM.prevBtn).disabled = State.currentIndex === 0;
     UI.get(DOM.nextBtn).disabled = State.currentIndex >= State.cases.length - 1;
     UI.get(DOM.prevBtnBottom).disabled = State.currentIndex === 0;
     UI.get(DOM.nextBtnBottom).disabled =
       State.currentIndex >= State.cases.length - 1;
-
-    this.updateJumpDropdown();
-    UI.updateStats();
-    UI.updateCaseActions();
   },
 
   updateJumpDropdown() {
@@ -70,7 +72,6 @@ export const Navigation = {
       if (
         filterPending &&
         status !== STATUS_TYPES.pending &&
-        status !== STATUS_TYPES.review &&
         i !== State.currentIndex
       ) {
         continue;
@@ -78,7 +79,7 @@ export const Navigation = {
 
       const opt = document.createElement("option");
       opt.value = i;
-      opt.textContent = `${i + 1}. ${State.cases[i].caseId} (${STATUS_LABELS[status]})`;
+      opt.textContent = `${i + 1}. ${State.cases[i].caseId} (${status})`;
       opt.selected = i === State.currentIndex;
       jumpSelect.appendChild(opt);
     }

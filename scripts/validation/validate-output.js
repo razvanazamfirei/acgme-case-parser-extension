@@ -5,7 +5,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import vm from "node:vm";
 
-import { Excel } from "../../src/popup/excel.js";
+import { Excel, readWorkbook } from "../../src/popup/excel.js";
 
 function printUsage() {
   console.error(
@@ -131,7 +131,7 @@ function summarizeWarnings(warnings) {
 }
 
 function collectReport(rootDir, files) {
-  const XLSX = loadXlsxGlobal();
+  loadXlsxGlobal();
   const failures = [];
   const warnings = [];
   const formatCounts = new Map();
@@ -150,22 +150,12 @@ function collectReport(rootDir, files) {
     }
 
     try {
-      const workbook = XLSX.read(fs.readFileSync(file), { type: "buffer" });
-      const meta = Excel.readMeta(workbook);
-      const dataSheetName = Excel.findDataSheetName(workbook);
-      if (!dataSheetName) {
-        throw new Error("No data sheet found");
-      }
-
-      const rows = XLSX.utils.sheet_to_json(workbook.Sheets[dataSheetName], {
-        header: 1,
-        defval: "",
-      });
-      if (rows.length < 2) {
-        throw new Error("File has no data rows");
-      }
-
-      const { cases, mappingResult, formatType } = Excel.parseRows(rows, meta);
+      const workbook = readWorkbook(
+        { name: file },
+        new Uint8Array(fs.readFileSync(file)),
+      );
+      const { result, headers } = Excel.parseWorkbook(workbook);
+      const { cases, mappingResult, formatType } = result;
       if (cases.length === 0) {
         throw new Error("No valid cases found in file");
       }
@@ -174,7 +164,7 @@ function collectReport(rootDir, files) {
       increment(sheetLayoutCounts, workbook.SheetNames.join(" | "));
       increment(
         headerLayoutCounts,
-        `${formatType} | ${rows[0].map((h) => String(h || "").trim()).join(" | ")}`,
+        `${formatType} | ${headers.map((h) => String(h || "").trim()).join(" | ")}`,
       );
 
       const metadataSheetName =

@@ -8,7 +8,7 @@ export const State = {
   cases: [],
   currentIndex: 0,
   caseStatuses: {},
-  caseAttempts: {},
+  operation: null,
 
   settings: {
     defaultInstitution: "",
@@ -23,13 +23,11 @@ export const State = {
     this.cases = [];
     this.currentIndex = 0;
     this.caseStatuses = {};
-    this.caseAttempts = {};
   },
 
   setCases(cases) {
     this.cases = cases;
     this.caseStatuses = {};
-    this.caseAttempts = {};
     for (let i = 0; i < cases.length; i++) {
       this.caseStatuses[i] = STATUS_TYPES.pending;
     }

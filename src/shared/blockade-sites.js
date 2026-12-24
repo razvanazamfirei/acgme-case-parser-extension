@@ -1,3 +1,5 @@
+import { anesthesiaTechniques } from "./anesthesia.js";
+
 export const NEURAXIAL_BLOCKADE_SITE_AREA =
   "Neuraxial Blockade Site (Optional)";
 
@@ -91,10 +93,8 @@ export function isPeripheralBlockAnesthesia(anesthesia) {
 }
 
 export function isNeuraxialBlockAnesthesia(anesthesia) {
-  const normalized = String(anesthesia || "").trim();
-  return (
-    normalized === "Spinal" || normalized === "Epidural" || normalized === "CSE"
-  );
+  const techniques = anesthesiaTechniques(String(anesthesia || "").trim());
+  return techniques.includes("Spinal") || techniques.includes("Epidural");
 }
 
 function extractPrimaryBlockTokens(caseData) {
@@ -189,9 +189,23 @@ export function resolvePeripheralBlockadeSiteSelections(caseData) {
 
   const selectedTypes = [];
   const mappedToOther = [];
+  const sites = extractPrimaryBlockTokens(caseData).map((token) => ({
+    token,
+    type: mapPeripheralBlockTokenToType(token),
+  }));
+  const hasPeripheralSite = sites.some(
+    ({ type }) => type && type !== OTHER_PERIPHERAL_NERVE_BLOCKADE_SITE,
+  );
 
-  for (const token of extractPrimaryBlockTokens(caseData)) {
-    const type = mapPeripheralBlockTokenToType(token);
+  for (const { token, type } of sites) {
+    // Some exports append a spinal level to an already named peripheral site.
+    if (
+      hasPeripheralSite &&
+      NEURAXIAL_BLOCKADE_SITE_OPTIONS.some(
+        (level) => level.toLowerCase() === token.toLowerCase(),
+      )
+    )
+      continue;
     if (!type) {
       continue;
     }

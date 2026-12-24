@@ -2,50 +2,119 @@
  * Form manipulation and data handling
  */
 
+import { normalizeTechnique } from "../shared/anesthesia.js";
 import {
   isNeuraxialBlockAnesthesia,
   isPeripheralBlockAnesthesia,
   resolveNeuraxialBlockadeSiteSelections,
   resolvePeripheralBlockadeSiteSelections,
 } from "../shared/blockade-sites.js";
-import { DOM, STATUS_LABELS } from "./constants.js";
+import { formatCaseDate } from "../shared/dates.js";
+import { DOM } from "./constants.js";
 import { State } from "./state.js";
 import { UI } from "./ui.js";
 
-const CHECKBOX_ALIASES = {
-  airway: { "oral ett": "ett", lma: "supraglottic airway" },
-  vascular: { "pulmonary artery catheter": "pa catheter" },
+const aliases = {
+  airway: {
+    "oral ett": "ETT",
+    lma: "Supraglottic Airway",
+    "double lumen tube": "DLT",
+  },
+  vascular: { "pulmonary artery catheter": "PA Catheter" },
+  monitoring: { "electrophysiologic mon": "Neuromonitoring" },
+  procedureCategory: {
+    "cesarean del": "Cesarean Delivery",
+    "vaginal del": "Vaginal Delivery",
+  },
 };
+
+function canonicalValue(field, value) {
+  const key = value.toLowerCase();
+  const names = aliases[field];
+  return names && Object.hasOwn(names, key) ? names[key].toLowerCase() : key;
+}
+
+function startsWithToken(text, prefix) {
+  return text.startsWith(prefix) && /[\s.()-]/.test(text.charAt(prefix.length));
+}
+
+// "on" and "with" do not tell one option from another.
+function words(text) {
+  const all = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  return all.filter((word) => word !== "on" && word !== "with");
+}
+
+// The one option a reworded label can mean, or undefined.
+function closestOption(options, label) {
+  const labelWords = words(label);
+  const sameWords = options.filter(
+    ({ value }) =>
+      words(value).sort().join(" ") === [...labelWords].sort().join(" "),
+  );
+  if (sameWords.length === 1) return sameWords[0];
+
+  const candidates = options.filter(({ value }) => {
+    const option = value.toLowerCase();
+    if (startsWithToken(option, label)) return true;
+    if (!startsWithToken(label, option)) return false;
+    // "ETT nasal RAE" is not a plain ETT: "nasal" belongs to another option.
+    const extra = labelWords.filter((word) => !words(option).includes(word));
+    return !options.some((other) =>
+      words(other.value).some((word) => extra.includes(word)),
+    );
+  });
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+const CARDIAC_CATEGORIES = ["Cardiac with CPB", "Cardiac without CPB"];
+
+// Selections that a category usually has and the import does not list.
+function categoryDefaults(caseData, category) {
+  if (caseData.isStandalone) return {};
+  if (CARDIAC_CATEGORIES.includes(category) && State.settings.cardiacAutoFill)
+    return {
+      vascularAccess:
+        "Arterial Catheter; Central Venous Catheter; PA Catheter; Ultrasound Guided",
+      monitoring: "TEE",
+    };
+  if (category === "Intrathoracic non-cardiac" && !caseData.airway)
+    return { airway: "DLT" };
+  return {};
+}
 
 export const Form = {
   renderedCase: null,
-  renderedData: null,
-  unmappedFields: {},
+  renderedFields: null,
+  unmapped: {},
 
-  saveCurrent() {
-    if (!this.renderedCase || this.renderedCase !== State.getCurrentCase())
-      return;
-    const data = this.getData();
-    for (const key of Object.keys(data)) {
-      if (
-        [
-          "institution",
-          "defaultAttending",
-          "cardiacAutoFill",
-          "auto5EPathology",
-          "showWarnings",
-        ].includes(key)
-      )
-        continue;
-      if (data[key] !== this.renderedData[key]) {
-        this.renderedCase[key] = data[key];
-        delete this.unmappedFields[key];
-        if (State.caseAttempts[State.currentIndex]?.kind === "manual")
-          delete State.caseAttempts[State.currentIndex];
-      }
-    }
-    this.renderedData = data;
+  reset() {
+    this.renderedCase = null;
+    this.renderedFields = null;
+    this.unmapped = {};
   },
+
+  // Save only corrections. A blank control can also mean an unsupported import.
+  saveCurrent() {
+    const row = State.getCurrentCase();
+    if (State.operation || !row || row !== this.renderedCase) return false;
+    const fields = this.readFields();
+    let changed = false;
+    for (const [key, value] of Object.entries(fields)) {
+      if (value === this.renderedFields[key]) continue;
+      row[key] = value;
+      row.edited = { ...row.edited, [key]: true };
+      delete this.unmapped[key];
+      // Any of these can be the procedure that was not recognized.
+      if (["anesthesia", "airway", "vascularAccess"].includes(key)) {
+        delete this.unmapped.unknownProcedure;
+        delete row.unknownProcedure;
+      }
+      changed = true;
+    }
+    this.renderedFields = fields;
+    return changed;
+  },
+
   setSelect(selectId, value) {
     const select = UI.get(selectId);
     if (!select || !value) {
@@ -55,16 +124,9 @@ export const Form = {
       return { type: "none", original: value };
     }
 
-    const options = [...select.options];
+    const options = [...select.options].filter((opt) => opt.value);
 
-    // Exact match
-    if (options.some((opt) => opt.value === value)) {
-      select.value = value;
-      return { type: "exact", original: value, matched: value };
-    }
-
-    // Case-insensitive match
-    const valueLower = value.toLowerCase();
+    const valueLower = canonicalValue(selectId, value);
     const caseInsensitive = options.find(
       (opt) => opt.value.toLowerCase() === valueLower,
     );
@@ -77,17 +139,12 @@ export const Form = {
       };
     }
 
-    // Accept a complete code or phrase prefix, never a shared first letter.
-    const startsWithToken = (text, prefix) =>
-      text.startsWith(prefix) && /[\s.()-]/.test(text.charAt(prefix.length));
-    const candidates = options.filter(
-      (opt) =>
-        opt.value &&
-        (startsWithToken(valueLower, opt.value.toLowerCase()) ||
-          startsWithToken(opt.value.toLowerCase(), valueLower)),
-    );
-    if (candidates.length === 1) {
-      const partial = candidates[0];
+    // Recognize e.g. "d. 12–65" without guessing a technique or ASA code.
+    const partial =
+      selectId === DOM.anesthesia || selectId === DOM.asa
+        ? undefined
+        : closestOption(options, valueLower);
+    if (partial) {
       select.value = partial.value;
       return { type: "partial", original: value, matched: partial.value };
     }
@@ -117,25 +174,18 @@ export const Form = {
     // merely shares a substring would make "Nasal ETT" also tick "ETT", which
     // logs the case as both a nasal and an oral intubation.
     for (const original of values) {
-      const lower = original.toLowerCase();
-      const value = CHECKBOX_ALIASES[name]?.[lower] || lower;
+      const value = canonicalValue(name, original);
       const exact = checkboxes.find((cb) => cb.value.toLowerCase() === value);
       if (exact) {
         exact.checked = true;
-        matchInfo.exact.push({ original: value, matched: exact.value });
+        matchInfo.exact.push({ original, matched: exact.value });
         continue;
       }
 
-      // A partial value is usable only when it identifies one option.
-      const candidates = checkboxes.filter((cb) => {
-        const cbValue = cb.value.toLowerCase();
-        return cbValue.includes(value) || value.includes(cbValue);
-      });
-      const partial = candidates.length === 1 ? candidates[0] : null;
-
+      const partial = closestOption(checkboxes, value);
       if (partial) {
         partial.checked = true;
-        matchInfo.partial.push({ original: value, matched: partial.value });
+        matchInfo.partial.push({ original, matched: partial.value });
       } else {
         matchInfo.unmatched.push(original);
       }
@@ -144,48 +194,30 @@ export const Form = {
     const hasPartial = matchInfo.partial.length > 0;
     const hasExact = matchInfo.exact.length > 0;
 
-    if (hasExact) {
-      return {
-        type: hasPartial ? "partial" : "exact",
-        matches: matchInfo,
-      };
-    } else {
-      return {
-        type: hasPartial ? "partial" : "none",
-        matches: matchInfo,
-      };
-    }
+    return {
+      type: hasPartial ? "partial" : hasExact ? "exact" : "none",
+      matches: matchInfo,
+    };
   },
 
   getCheckboxGroup(name) {
-    const checked = [];
-    document.querySelectorAll(`input[name="${name}"]:checked`).forEach((cb) => {
-      checked.push(cb.value);
-    });
-    return checked.join("; ");
+    return [...document.querySelectorAll(`input[name="${name}"]`)]
+      .filter((cb) => cb.checked)
+      .map((cb) => cb.value)
+      .join("; ");
   },
 
   setRadioGroup(name, value) {
-    if (!value) {
-      const emptyRadio = document.querySelector(
-        `input[name="${name}"][value=""]`,
-      );
-      if (emptyRadio) {
-        emptyRadio.checked = true;
-      }
-      return;
-    }
-
-    document.querySelectorAll(`input[name="${name}"]`).forEach((radio) => {
-      if (radio.value === value) {
-        radio.checked = true;
-      }
-    });
+    const radios = [...document.querySelectorAll(`input[name="${name}"]`)];
+    const match = radios.find((radio) => radio.value === value);
+    const selected = match || radios.find((radio) => radio.value === "");
+    for (const radio of radios) radio.checked = radio === selected;
+    return Boolean(match);
   },
 
   getRadioGroup(name) {
-    const checked = document.querySelector(`input[name="${name}"]:checked`);
-    return checked ? checked.value : "";
+    const radios = document.querySelectorAll(`input[name="${name}"]`);
+    return [...radios].find((radio) => radio.checked)?.value ?? "";
   },
 
   populate(caseData) {
@@ -195,33 +227,37 @@ export const Form = {
 
     // Clear all match badges first
     UI.clearMatchBadges();
-    UI.get(DOM.validationSummary)?.classList.add("hidden");
-    this.unmappedFields = {};
 
     UI.get(DOM.caseId).value = caseData.caseId || "";
     UI.get(DOM.date).value = caseData.date || "";
     UI.get(DOM.attending).value = caseData.attending || "";
     UI.get(DOM.comments).value = caseData.comments || "";
 
-    const ageCategoryMatch = this.setSelect(
-      DOM.ageCategory,
-      caseData.ageCategory,
-    );
-    const asaMatch = this.setSelect(DOM.asa, caseData.asa);
-    const anesthesiaMatch = this.setSelect(DOM.anesthesia, caseData.anesthesia);
-    const procedureCategoryMatch = this.setSelect(
-      DOM.procedureCategory,
-      caseData.procedureCategory,
-    );
+    this.unmapped = {};
+    // Sessions saved before 1.5.4 keep the imported DPE label.
+    const anesthesia = normalizeTechnique(caseData.anesthesia);
+    for (const [key, label, value] of [
+      [DOM.ageCategory, "Age", caseData.ageCategory],
+      [DOM.asa, "ASA", caseData.asa],
+      [DOM.anesthesia, "Anesthesia type", anesthesia],
+      [DOM.procedureCategory, "Procedure category", caseData.procedureCategory],
+    ]) {
+      const match = this.setSelect(key, value);
+      UI.showMatchBadge(key, match);
+      if (value && match.type === "none")
+        this.unmapped[key] = `${label} (${value})`;
+    }
+    if (caseData.unknownProcedure)
+      this.unmapped.unknownProcedure = `Procedure (${caseData.unknownProcedure})`;
 
-    const mappedCase = {
-      ...caseData,
-      asa: UI.get(DOM.asa).value,
-      anesthesia: UI.get(DOM.anesthesia).value,
-    };
-    const neuraxial = resolveNeuraxialBlockadeSiteSelections(mappedCase);
-    const peripheral = resolvePeripheralBlockadeSiteSelections(mappedCase);
-    for (const [name, key, label, values, unmapped = []] of [
+    const row = { ...caseData, anesthesia: UI.get(DOM.anesthesia).value };
+    const neuraxial = resolveNeuraxialBlockadeSiteSelections(row);
+    const peripheral = resolvePeripheralBlockadeSiteSelections(row);
+    const defaults = categoryDefaults(
+      caseData,
+      UI.get(DOM.procedureCategory).value,
+    );
+    for (const [name, key, label, values, extra = []] of [
       ["airway", "airway", "Airway", caseData.airway],
       [
         "vascular",
@@ -233,45 +269,46 @@ export const Form = {
       [
         "neuraxialBlockadeSite",
         "neuraxialBlockadeSite",
-        "Neuraxial block site",
+        "Neuraxial site",
         neuraxial.selectedTypes.join("; "),
         neuraxial.unmappedTokens,
       ],
       [
         "peripheralNerveBlockadeSite",
         "peripheralNerveBlockadeSite",
-        "Peripheral block site",
+        "Peripheral site",
         peripheral.selectedTypes.join("; "),
+        peripheral.mappedToOther,
       ],
     ]) {
-      const match = this.setCheckboxGroup(name, values);
-      const unmatched = [...match.matches.unmatched, ...unmapped];
-      if (unmatched.length) {
-        this.unmappedFields[key] = label;
-        UI.showMatchBadge(name, {
-          type: "none",
-          original: unmatched.join("; "),
-        });
-      }
+      // A field the user edited keeps exactly what they left ticked.
+      const usual = caseData.edited?.[key] ? "" : defaults[key];
+      const { matches } = this.setCheckboxGroup(
+        name,
+        [values, usual].filter(Boolean).join("; "),
+      );
+      const unknown = [...matches.unmatched, ...extra];
+      if (unknown.length)
+        this.unmapped[key] = `${label} (${unknown.join("; ")})`;
     }
 
-    // Show match badges for partial matches
-    UI.showMatchBadge(DOM.ageCategory, ageCategoryMatch);
-    UI.showMatchBadge(DOM.asa, asaMatch);
-    UI.showMatchBadge(DOM.anesthesia, anesthesiaMatch);
-    UI.showMatchBadge(DOM.procedureCategory, procedureCategoryMatch);
+    for (const [key, label] of [
+      ["difficultAirway", "Difficult airway"],
+      ["lifeThreateningPathology", "Life-threatening pathology"],
+    ]) {
+      const value = caseData[key] || "";
+      if (!this.setRadioGroup(key, value) && value)
+        this.unmapped[key] = `${label} (${value})`;
+    }
 
-    this.setRadioGroup("difficultAirway", caseData.difficultAirway || "");
-    this.setRadioGroup(
-      "lifeThreateningPathology",
-      caseData.lifeThreateningPathology || "",
-    );
-
-    this.apply5ELogic(mappedCase);
+    this.apply5ELogic(caseData);
     this.syncBlockadeSiteVisibility();
-    this.updateStatusBadge();
     this.renderedCase = caseData;
-    this.renderedData = this.getData();
+    this.renderedFields = this.readFields();
+    UI.hideSection(DOM.validationSummary);
+    if (UI.get(DOM.validationSummary) && Object.keys(this.unmapped).length)
+      UI.showValidation(this.validate());
+    this.updateStatusBadge();
   },
 
   apply5ELogic(caseData) {
@@ -289,16 +326,16 @@ export const Form = {
     const status = State.getCaseStatus(State.currentIndex);
     const badge = UI.get(DOM.caseStatus);
     badge.className = `status-badge ${status}`;
-    badge.textContent = STATUS_LABELS[status];
+    badge.textContent = UI.capitalize(status);
   },
 
-  getData() {
+  readFields() {
     const anesthesia = UI.get(DOM.anesthesia).value;
 
     return {
-      caseId: UI.get(DOM.caseId).value.trim(),
-      date: UI.get(DOM.date).value.trim(),
-      attending: UI.get(DOM.attending).value.trim(),
+      caseId: UI.get(DOM.caseId).value,
+      date: UI.get(DOM.date).value,
+      attending: UI.get(DOM.attending).value,
       ageCategory: UI.get(DOM.ageCategory).value,
       asa: UI.get(DOM.asa).value,
       anesthesia,
@@ -306,19 +343,28 @@ export const Form = {
       procedureCategory: UI.get(DOM.procedureCategory).value,
       vascularAccess: this.getCheckboxGroup("vascular"),
       monitoring: this.getCheckboxGroup("monitoring"),
-      neuraxialBlockadeSite: isNeuraxialBlockAnesthesia(anesthesia)
-        ? this.getCheckboxGroup("neuraxialBlockadeSite")
-        : "",
-      peripheralNerveBlockadeSite: isPeripheralBlockAnesthesia(anesthesia)
-        ? this.getCheckboxGroup("peripheralNerveBlockadeSite")
-        : "",
+      neuraxialBlockadeSite: this.getCheckboxGroup("neuraxialBlockadeSite"),
+      peripheralNerveBlockadeSite: this.getCheckboxGroup(
+        "peripheralNerveBlockadeSite",
+      ),
       difficultAirway: this.getRadioGroup("difficultAirway"),
       lifeThreateningPathology: this.getRadioGroup("lifeThreateningPathology"),
       comments: UI.get(DOM.comments).value,
+    };
+  },
+
+  getData() {
+    const fields = this.readFields();
+    if (!isNeuraxialBlockAnesthesia(fields.anesthesia))
+      fields.neuraxialBlockadeSite = "";
+    if (!isPeripheralBlockAnesthesia(fields.anesthesia))
+      fields.peripheralNerveBlockadeSite = "";
+    return {
+      ...fields,
+      isStandaloneLine: Boolean(State.getCurrentCase()?.isStandaloneLine),
+      date: formatCaseDate(fields.date) || fields.date,
       institution: State.settings.defaultInstitution,
       defaultAttending: State.settings.defaultAttending,
-      cardiacAutoFill: State.settings.cardiacAutoFill,
-      auto5EPathology: State.settings.auto5EPathology,
       showWarnings: State.settings.showWarnings,
     };
   },
@@ -326,19 +372,12 @@ export const Form = {
   validate() {
     const missing = [];
     const warnings = [];
-
-    const data = this.getData();
-    const hasAttending = data.attending || State.settings.defaultAttending;
-
-    if (!data.caseId) missing.push("Case ID");
-    if (!data.date) missing.push("Date");
-    if (!hasAttending) {
-      missing.push("Attending");
-    }
-
-    // Imported values that could not be mapped need an explicit correction.
-    if (this.renderedCase === State.getCurrentCase()) {
-      for (const [key, label] of Object.entries(this.unmappedFields)) {
+    const data = this.readFields();
+    const current =
+      this.renderedCase === State.getCurrentCase() ? this.renderedCase : null;
+    const review = [];
+    if (current) {
+      for (const [key, label] of Object.entries(this.unmapped)) {
         if (
           key === "neuraxialBlockadeSite" &&
           !isNeuraxialBlockAnesthesia(data.anesthesia)
@@ -349,22 +388,27 @@ export const Form = {
           !isPeripheralBlockAnesthesia(data.anesthesia)
         )
           continue;
-        missing.push(`${label} (review imported value)`);
-      }
-      for (const [key, label] of [
-        ["ageCategory", "Age"],
-        ["asa", "ASA"],
-        ["anesthesia", "Anesthesia Type"],
-        ["procedureCategory", "Procedure Category"],
-      ]) {
-        if (this.renderedCase?.[key] && !data[key])
-          missing.push(`${label} (review imported value)`);
+        review.push(label);
       }
     }
-    if (!data.asa) {
-      warnings.push("ASA");
-    }
-    if (!data.anesthesia) {
+    if (!data.caseId.trim()) missing.push("Case ID");
+    if (!formatCaseDate(data.date)) missing.push("Valid date (M/D/YYYY)");
+    if (!data.attending.trim() && !State.settings.defaultAttending)
+      warnings.push("Attending");
+    if (!data.ageCategory) warnings.push("Age");
+    if (!data.asa) warnings.push("ASA");
+    if (current?.isStandaloneLine) {
+      const hasCatheter = data.vascularAccess
+        .split("; ")
+        .some((value) =>
+          [
+            "Arterial Catheter",
+            "Central Venous Catheter",
+            "PA Catheter",
+          ].includes(value),
+        );
+      if (!hasCatheter) missing.push("Vascular catheter");
+    } else if (!data.anesthesia) {
       warnings.push("Anesthesia Type");
     }
     if (!data.procedureCategory) {
@@ -373,13 +417,15 @@ export const Form = {
 
     return {
       isValid: missing.length === 0,
+      review,
       missing,
       warnings,
-      hasWarnings: warnings.length > 0,
+      hasWarnings: warnings.length > 0 || review.length > 0,
     };
   },
 
-  syncBlockadeSiteVisibility(anesthesia = UI.get(DOM.anesthesia)?.value || "") {
+  syncBlockadeSiteVisibility() {
+    const anesthesia = UI.get(DOM.anesthesia)?.value || "";
     const showNeuraxial = isNeuraxialBlockAnesthesia(anesthesia);
     const showPeripheral = isPeripheralBlockAnesthesia(anesthesia);
 

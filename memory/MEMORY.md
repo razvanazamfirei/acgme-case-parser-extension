@@ -26,7 +26,7 @@ Two submit handlers are registered on the form:
 
 - Content script is destroyed mid-wait
 - Popup gets `chrome.runtime.lastError: "The message channel closed before a response was received"`
-- This is the correct signal for a successful submission
+- This only means the page left. The popup then asks the next page with `submitOutcome`, because a refused save or an expired session also loads another page
 
 ### Error locations (when submission is blocked)
 

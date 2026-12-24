@@ -98,9 +98,6 @@ describe("Excel.mapColumns", () => {
     expect(result.colIndex.A).toBe(0);
     expect(result.colIndex.B).toBe(1);
     expect(result.colIndex.C).toBe(2);
-    expect(result.totalMapped).toBe(3);
-    expect(result.requiredMapped).toBe(2);
-    expect(result.optionalMapped).toBe(1);
   });
 
   it("flags missing required columns", () => {
@@ -124,18 +121,6 @@ describe("Excel.mapColumns", () => {
     );
     expect(result.missingRequired).toEqual([]);
     expect(result.colIndex.A).toBe(0);
-  });
-
-  it("reports correct totalExpected and requiredExpected", () => {
-    const result = Excel.mapColumns(
-      ["A", "B", "C"],
-      expected,
-      required,
-      optional,
-    );
-    expect(result.totalExpected).toBe(3);
-    expect(result.requiredExpected).toBe(2);
-    expect(result.optionalExpected).toBe(1);
   });
 });
 
@@ -203,11 +188,7 @@ describe("Excel.readMeta", () => {
       SheetNames: ["Info", "_meta"],
     };
     const meta = Excel.readMeta(workbook);
-    expect(meta).toEqual({
-      version: "2",
-      formatType: "standalone",
-      date1904: false,
-    });
+    expect(meta).toEqual({ version: "2", formatType: "standalone" });
     expect(XLSX.utils.sheet_to_json).toHaveBeenCalledTimes(1);
     expect(XLSX.utils.sheet_to_json).toHaveBeenCalledWith(metaSheet, {
       header: 1,
@@ -313,10 +294,18 @@ describe("Excel.parseCaselogRows", () => {
     expect(cases).toHaveLength(0);
   });
 
-  it("skips rows without a caseId", () => {
+  it("counts rows with data but no case ID", () => {
     const row = makeRow({ "Case ID": "", Supervisor: "Smith" });
-    const { cases } = Excel.parseCaselogRows([CASELOG_HEADERS, row]);
+    const { cases, mappingResult } = Excel.parseCaselogRows([
+      CASELOG_HEADERS,
+      row,
+      row,
+      makeRow({}),
+    ]);
     expect(cases).toHaveLength(0);
+    expect(mappingResult.warnings).toEqual([
+      "Rows without a Case ID were not loaded: 2",
+    ]);
   });
 
   it("handles missing optional columns gracefully", () => {
@@ -536,10 +525,19 @@ describe("Excel.parseStandaloneRows", () => {
     expect(mappingResult.warnings).toBeUndefined();
   });
 
-  it("skips rows without a caseId", () => {
-    const row = makeStandaloneRow({ "Case ID": "", "Procedure Name": "LMA" });
-    const { cases } = Excel.parseStandaloneRows([STANDALONE_HEADERS, row]);
-    expect(cases).toHaveLength(0);
+  it("counts rows with data but no case ID", () => {
+    const { cases, mappingResult } = Excel.parseStandaloneRows([
+      STANDALONE_HEADERS,
+      makeStandaloneRow({ "Case ID": "", "Procedure Name": "LMA" }),
+      makeStandaloneRow({ "Case ID": "A", "Procedure Name": "Mystery" }),
+      makeStandaloneRow({}),
+    ]);
+    expect(cases).toHaveLength(1);
+    expect(cases[0].isStandalone).toBe(true);
+    expect(mappingResult.warnings).toEqual([
+      "Unknown procedure names (fields left blank): Mystery",
+      "Rows without a Case ID were not loaded: 1",
+    ]);
   });
 
   it("ignores empty and null rows", () => {
@@ -973,3 +971,19 @@ describe("Excel.parseFile", () => {
     expect(result.cases[0].anesthesia).toBe("Spinal");
   });
 });
+
+it.each([
+  ["2/29/24", "2/29/2024"],
+  ["1/1/99", "1/1/1999"],
+  ["2023-02-29", "2023-02-29"],
+  ["2/31/2026", "2/31/2026"],
+  ["45306", "1/15/2024"],
+  [1, "1/1/1900"],
+  [59, "2/28/1900"],
+  [61, "3/1/1900"],
+])(
+  "formats valid calendar dates and preserves invalid input %s for review",
+  (input, expected) => {
+    expect(Excel.formatDate(input)).toBe(expected);
+  },
+);

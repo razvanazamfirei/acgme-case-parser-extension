@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/popup/acgme.js", () => ({
-  ACGMEForm: { fill: vi.fn(), cancel: vi.fn() },
+  ACGMEForm: { fill: vi.fn() },
 }));
 vi.mock("../src/popup/excel.js", () => ({
   Excel: { parseFile: vi.fn() },
@@ -9,6 +9,7 @@ vi.mock("../src/popup/excel.js", () => ({
 vi.mock("../src/popup/form.js", () => ({
   Form: {
     populate: vi.fn(),
+    reset: vi.fn(),
     saveCurrent: vi.fn(),
     validate: vi.fn(() => ({
       isValid: true,
@@ -53,7 +54,6 @@ import { Navigation } from "../src/popup/navigation.js";
 import { Settings } from "../src/popup/settings.js";
 import { State } from "../src/popup/state.js";
 import { Storage } from "../src/popup/storage.js";
-import { UI } from "../src/popup/ui.js";
 
 const appTestApi = globalThis.__APP_TEST_API__;
 
@@ -76,8 +76,7 @@ function buildAppDOM() {
   document.body.innerHTML = `
     <div id="uploadSection"></div>
     <div id="navSection" class="hidden"></div>
-    <div id="previewSection" class="hidden"></div>
-    <div id="statusSection" class="hidden">
+    <div id="statusSection" class="sr-only">
       <span id="statusMessage"></span>
     </div>
     <button id="uploadBtn">Upload</button>
@@ -96,6 +95,7 @@ function buildAppDOM() {
     <div id="pendingCount">0</div>
     <div id="submittedCount">0</div>
     <div id="skippedCount">0</div>
+    <div id="reviewCount">0</div>
     <button id="skipBtn">Skip</button>
     <button id="fillBtn">Fill</button>
     <button id="fillSubmitBtn">Fill & Submit</button>
@@ -108,6 +108,7 @@ function buildAppDOM() {
     <span id="submitDelayValue">0.5s</span>
     <button id="saveSettingsBtn">Save</button>
     <button id="clearSessionBtn">Clear</button>
+    <div id="previewSection" class="hidden">
     <select id="asa"><option value="">-</option></select>
     <input type="text" id="caseId" value="" />
     <input type="text" id="date" value="" />
@@ -125,6 +126,7 @@ function buildAppDOM() {
         name="peripheralNerveBlockadeSite"
         value="Femoral" />
     </details>
+    </div>
     <span id="caseStatus" class="status-badge pending">Pending</span>
     <div id="validationSummary" class="hidden">
       <span id="validationText"></span>
@@ -148,9 +150,6 @@ describe("App components", () => {
   beforeEach(() => {
     buildAppDOM();
     State.reset();
-    UI.operationActive = false;
-    UI.bulkActive = false;
-    UI.bulkPaused = false;
     State.settings = {
       defaultInstitution: "",
       defaultAttending: "",
@@ -159,6 +158,8 @@ describe("App components", () => {
       auto5EPathology: false,
       showWarnings: false,
     };
+    BeastMode.controller = null;
+    BeastMode.isPaused = false;
     vi.resetAllMocks();
     Storage.loadSettings.mockResolvedValue(undefined);
     Storage.loadState.mockResolvedValue(false);
@@ -187,10 +188,12 @@ describe("App components", () => {
     });
   });
 
-  describe("Blockade visibility handlers", () => {
+  describe("Anesthesia change handler", () => {
     it("syncs blockade site visibility when anesthesia changes", () => {
       EventHandlers.register();
-      document.getElementById("anesthesia").dispatchEvent(new Event("change"));
+      document
+        .getElementById("anesthesia")
+        .dispatchEvent(new Event("change", { bubbles: true }));
       expect(Form.syncBlockadeSiteVisibility).toHaveBeenCalled();
     });
   });
@@ -200,51 +203,6 @@ describe("App components", () => {
   // -------------------------------------------------------------------------
 
   describe("FileUpload.handleFile()", () => {
-    it("keeps the newest chosen file when an earlier read finishes later", async () => {
-      const mappingResult = { missingRequired: [], missingOptional: [] };
-      let finishFirst;
-      Excel.parseFile.mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finishFirst = resolve;
-          }),
-      );
-      const first = FileUpload.handleFile({ name: "old.xlsx" });
-      Excel.parseFile.mockResolvedValueOnce({
-        cases: [{ caseId: "NEW" }],
-        mappingResult,
-      });
-      await FileUpload.handleFile({ name: "new.xlsx" });
-      finishFirst({ cases: [{ caseId: "OLD" }], mappingResult });
-      await first;
-      expect(State.cases[0].caseId).toBe("NEW");
-      expect(document.getElementById("fileName").textContent).toBe("new.xlsx");
-    });
-
-    it("does not restore a pending file read after the user clears the session", async () => {
-      let finishRead;
-      Excel.parseFile.mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finishRead = resolve;
-          }),
-      );
-      const reading = FileUpload.handleFile({ name: "old.xlsx" });
-      const dialog = document.getElementById("confirmDialog");
-      dialog.showModal = vi.fn();
-      dialog.close = vi.fn();
-      const clearing = Session.clear();
-      document.getElementById("confirmDialogOk").click();
-      await clearing;
-      finishRead({
-        cases: [{ caseId: "OLD" }],
-        mappingResult: { missingRequired: [], missingOptional: [] },
-      });
-      await reading;
-      expect(State.cases).toEqual([]);
-      expect(Storage.saveState).not.toHaveBeenCalled();
-    });
-
     it("does nothing when file is null", async () => {
       await FileUpload.handleFile(null);
       expect(Excel.parseFile).not.toHaveBeenCalled();
@@ -262,10 +220,6 @@ describe("App components", () => {
       Excel.parseFile.mockResolvedValue({
         cases: [],
         mappingResult: {
-          totalMapped: 0,
-          totalExpected: 0,
-          requiredMapped: 0,
-          requiredExpected: 0,
           missingRequired: [],
           missingOptional: [],
         },
@@ -280,10 +234,6 @@ describe("App components", () => {
       Excel.parseFile.mockResolvedValue({
         cases: [{ caseId: "C1" }],
         mappingResult: {
-          totalMapped: 3,
-          totalExpected: 3,
-          requiredMapped: 3,
-          requiredExpected: 3,
           missingRequired: [],
           missingOptional: [],
         },
@@ -299,10 +249,6 @@ describe("App components", () => {
       Excel.parseFile.mockResolvedValue({
         cases: [{ caseId: "C1" }],
         mappingResult: {
-          totalMapped: 3,
-          totalExpected: 3,
-          requiredMapped: 3,
-          requiredExpected: 3,
           missingRequired: [],
           missingOptional: [],
           warnings: ["Unknown procedure names: XYZ"],
@@ -312,6 +258,56 @@ describe("App components", () => {
       expect(document.getElementById("statusMessage").textContent).toContain(
         "Warning",
       );
+    });
+
+    const parsed = (caseId, missingOptional = []) => ({
+      cases: [{ caseId }],
+      mappingResult: { missingRequired: [], missingOptional },
+    });
+
+    it("names optional columns that the file does not have", async () => {
+      Excel.parseFile.mockResolvedValue(parsed("C1", ["Airway Management"]));
+      await FileUpload.handleFile({ name: "cases.xlsx" });
+      const message = document.getElementById("statusMessage");
+      expect(message.textContent).toContain(
+        "Loaded 1 cases Warning: Columns not found: Airway Management",
+      );
+      expect(message.className).toContain("warning");
+    });
+
+    it.each(["finishes", "fails"])(
+      "keeps the newer file when an older one %s later",
+      async (outcome) => {
+        const older = Promise.withResolvers();
+        Excel.parseFile
+          .mockReturnValueOnce(older.promise)
+          .mockResolvedValueOnce(parsed("NEW"));
+        const first = FileUpload.handleFile({ name: "old.xlsx" });
+        await FileUpload.handleFile({ name: "new.xlsx" });
+        if (outcome === "finishes") older.resolve(parsed("OLD"));
+        else older.reject(new Error("bad"));
+        await first;
+        expect(State.cases).toEqual([{ caseId: "NEW" }]);
+        expect(document.getElementById("statusMessage").textContent).toContain(
+          "Loaded 1 cases",
+        );
+      },
+    );
+
+    it("does not load a file that finishes after the session is cleared", async () => {
+      const file = Promise.withResolvers();
+      Excel.parseFile.mockReturnValueOnce(file.promise);
+      const load = FileUpload.handleFile({ name: "cases.xlsx" });
+      const dialog = document.getElementById("confirmDialog");
+      dialog.showModal = vi.fn();
+      dialog.close = vi.fn();
+      const clearing = Session.clear();
+      document.getElementById("confirmDialogOk").click();
+      await clearing;
+      State.reset();
+      file.resolve(parsed("OLD"));
+      await load;
+      expect(State.cases).toEqual([]);
     });
   });
 
@@ -445,7 +441,7 @@ describe("App components", () => {
       );
     });
 
-    it("shows success immediately without overwriting the next status", async () => {
+    it("shows delayed success status after clearing", async () => {
       vi.useFakeTimers();
       try {
         const dialog = document.getElementById("confirmDialog");
@@ -456,13 +452,10 @@ describe("App components", () => {
         const clearPromise = Session.clear();
         document.getElementById("confirmDialogOk").click();
         await clearPromise;
+        await vi.advanceTimersByTimeAsync(100);
+
         expect(document.getElementById("statusMessage").textContent).toContain(
           "Session cleared - ready for new file",
-        );
-        UI.showStatus("Loaded new file", "success");
-        await vi.advanceTimersByTimeAsync(100);
-        expect(document.getElementById("statusMessage").textContent).toBe(
-          "Loaded new file",
         );
       } finally {
         vi.useRealTimers();
@@ -580,28 +573,21 @@ describe("App components", () => {
   describe("BeastMode", () => {
     beforeEach(() => {
       State.setCases([{ caseId: "C1" }, { caseId: "C2" }]);
-      UI.operationActive = false;
-      UI.bulkActive = false;
-      UI.bulkPaused = false;
-      BeastMode.isActive = false;
       BeastMode.isPaused = false;
-      BeastMode.shouldStop = false;
-      BeastMode.currentIndex = 0;
       BeastMode.resumeCallback = null;
-      BeastMode.controller = null;
-      BeastMode.runPending = false;
     });
 
     it("stop() resets BeastMode state and re-enables buttons", () => {
-      BeastMode.isActive = true;
+      BeastMode.controller = new AbortController();
+      const { signal } = BeastMode.controller;
       BeastMode.stop();
       expect(BeastMode.isActive).toBe(false);
-      expect(BeastMode.shouldStop).toBe(true);
+      expect(signal.aborted).toBe(true);
       expect(document.getElementById("fillBtn").disabled).toBe(false);
     });
 
     it("pause() sets isPaused and re-enables action buttons", () => {
-      BeastMode.isActive = true;
+      BeastMode.controller = new AbortController();
       BeastMode.pause("Paused for review");
       expect(BeastMode.isPaused).toBe(true);
       expect(document.getElementById("fillBtn").disabled).toBe(false);
@@ -617,7 +603,7 @@ describe("App components", () => {
     });
 
     it("start() returns early when already active and not paused", async () => {
-      BeastMode.isActive = true;
+      BeastMode.controller = new AbortController();
       BeastMode.isPaused = false;
       await BeastMode.start();
       // Nothing should change
@@ -625,37 +611,11 @@ describe("App components", () => {
     });
 
     it("start() resumes when paused", async () => {
-      BeastMode.isActive = true;
+      BeastMode.controller = new AbortController();
       BeastMode.isPaused = true;
       const resumeSpy = vi.spyOn(BeastMode, "resume");
       await BeastMode.start();
       expect(resumeSpy).toHaveBeenCalled();
-    });
-
-    it("starts at the selected case, wraps once, and skips cases needing review", async () => {
-      State.setCases([
-        { caseId: "C1" },
-        { caseId: "C2" },
-        { caseId: "C3" },
-        { caseId: "C4" },
-      ]);
-      State.currentIndex = 2;
-      State.setCaseStatus(3, "review");
-      Form.validate.mockReturnValue({ isValid: true });
-      const submitted = [];
-      Navigation.goToCase.mockImplementation((index) => {
-        State.currentIndex = index;
-      });
-      ACGMEForm.fill.mockImplementation(async () => {
-        submitted.push(State.currentIndex);
-        State.setCaseStatus(State.currentIndex, "submitted");
-        return { success: true, submitted: true };
-      });
-      await BeastMode.start();
-      expect(submitted).toEqual([2, 0, 1]);
-      expect(document.getElementById("statusMessage").textContent).toContain(
-        "1 case(s) still need review",
-      );
     });
 
     it("processAllPending() processes pending cases", async () => {
@@ -670,124 +630,15 @@ describe("App components", () => {
       ACGMEForm.fill.mockResolvedValue({ success: true, submitted: true });
       Navigation.goToCase.mockImplementation(() => {});
 
-      BeastMode.isActive = true;
-      BeastMode.shouldStop = false;
+      BeastMode.controller = new AbortController();
       const promise = BeastMode.processAllPending();
       await vi.runAllTimersAsync();
       await promise;
 
-      expect(ACGMEForm.fill).toHaveBeenCalledWith(true, { signal: undefined });
-      vi.useRealTimers();
-    });
-
-    it("keeps fill warnings in the batch summary", async () => {
-      State.setCases([{ caseId: "C1" }]);
-      State.settings.showWarnings = true;
-      Form.validate.mockReturnValue({ isValid: true });
-      ACGMEForm.fill.mockImplementation(async () => {
-        State.setCaseStatus(0, "submitted");
-        return {
-          success: true,
-          submitted: true,
-          warnings: ["Used default attending"],
-        };
-      });
-      await BeastMode.start();
-      expect(document.getElementById("statusMessage").textContent).toContain(
-        "Case 1: Used default attending",
+      expect(ACGMEForm.fill).toHaveBeenCalledWith(
+        true,
+        BeastMode.controller.signal,
       );
-      expect(
-        document.getElementById("statusMessage").classList.contains("warning"),
-      ).toBe(true);
-    });
-
-    it("STOP aborts the in-flight operation and prevents another case", async () => {
-      Form.validate.mockReturnValue({ isValid: true });
-      let finish;
-      ACGMEForm.fill.mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          }),
-      );
-      const running = BeastMode.start();
-      const signal = ACGMEForm.fill.mock.calls[0][1].signal;
-      BeastMode.stop();
-      expect(signal.aborted).toBe(true);
-      finish({ cancelled: true });
-      await running;
-      expect(ACGMEForm.fill).toHaveBeenCalledTimes(1);
-      expect(BeastMode.runPending).toBe(false);
-    });
-
-    it("does not restart while an old run is finishing", async () => {
-      Form.validate.mockReturnValue({ isValid: true });
-      let finish;
-      ACGMEForm.fill.mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          }),
-      );
-      const running = BeastMode.start();
-      BeastMode.stop();
-      await BeastMode.start();
-      expect(ACGMEForm.fill).toHaveBeenCalledTimes(1);
-      finish({ cancelled: true });
-      await running;
-    });
-
-    it("stops bulk processing without retrying an unconfirmed save", async () => {
-      vi.useFakeTimers();
-      Form.validate.mockReturnValue({ isValid: true });
-      ACGMEForm.fill.mockResolvedValue({
-        success: true,
-        submitted: false,
-        uncertain: true,
-        errors: ["Check ACGME before retrying"],
-      });
-      const running = BeastMode.start();
-      await vi.runAllTimersAsync();
-      await running;
-      expect(ACGMEForm.fill).toHaveBeenCalledTimes(1);
-      expect(BeastMode.isActive).toBe(false);
-      expect(BeastMode.isPaused).toBe(false);
-      vi.useRealTimers();
-    });
-
-    it("keeps an uncertain-save warning visible after STOP", async () => {
-      vi.useFakeTimers();
-      Form.validate.mockReturnValue({ isValid: true });
-      ACGMEForm.fill.mockImplementation(async () => {
-        BeastMode.stop();
-        return { uncertain: true, errors: ["Check ACGME before retrying"] };
-      });
-      const running = BeastMode.start();
-      await vi.runAllTimersAsync();
-      await running;
-      expect(document.getElementById("statusMessage").textContent).toContain(
-        "Check ACGME before retrying",
-      );
-      vi.useRealTimers();
-    });
-
-    it("does not resubmit a paused case handled manually", async () => {
-      vi.useFakeTimers();
-      State.setCases([{ caseId: "C1" }]);
-      Form.validate
-        .mockReturnValueOnce({
-          isValid: false,
-          missing: ["Attending"],
-          warnings: [],
-        })
-        .mockReturnValue({ isValid: true });
-      const running = BeastMode.start();
-      await vi.advanceTimersByTimeAsync(1600);
-      State.setCaseStatus(0, "submitted");
-      BeastMode.resume();
-      await vi.runAllTimersAsync();
-      await running;
-      expect(ACGMEForm.fill).not.toHaveBeenCalled();
       vi.useRealTimers();
     });
 
@@ -795,8 +646,7 @@ describe("App components", () => {
       vi.useFakeTimers();
       State.setCases([{ caseId: "C1" }]);
       State.setCaseStatus(0, "submitted");
-      BeastMode.isActive = true;
-      BeastMode.shouldStop = false;
+      BeastMode.controller = new AbortController();
 
       const promise = BeastMode.processAllPending();
       await vi.runAllTimersAsync();
@@ -806,11 +656,11 @@ describe("App components", () => {
       vi.useRealTimers();
     });
 
-    it("processAllPending() stops when shouldStop is set", async () => {
+    it("processAllPending() stops when the run is aborted", async () => {
       vi.useFakeTimers();
       State.setCases([{ caseId: "C1" }, { caseId: "C2" }]);
-      BeastMode.shouldStop = true;
-      BeastMode.isActive = true;
+      BeastMode.controller = new AbortController();
+      BeastMode.controller.abort();
 
       const promise = BeastMode.processAllPending();
       await vi.runAllTimersAsync();
@@ -837,13 +687,12 @@ describe("App components", () => {
         if (fillCount === 1) {
           return { success: false, errors: ["Validation error"] };
         }
-        BeastMode.shouldStop = true;
+        BeastMode.stop();
         return { success: true, submitted: true };
       });
       Navigation.goToCase.mockImplementation(() => {});
 
-      BeastMode.isActive = true;
-      BeastMode.shouldStop = false;
+      BeastMode.controller = new AbortController();
       const promise = BeastMode.processAllPending();
 
       // Advance timers to trigger page load wait
@@ -865,7 +714,6 @@ describe("App components", () => {
       const processSpy = vi
         .spyOn(BeastMode, "processAllPending")
         .mockResolvedValue();
-      BeastMode.isActive = false;
       BeastMode.isPaused = false;
       await BeastMode.start();
       expect(processSpy).toHaveBeenCalled();
@@ -881,56 +729,28 @@ describe("App components", () => {
       await BeastMode.start();
 
       expect(processSpy).toHaveBeenCalled();
-      expect(errorSpy).toHaveBeenCalledWith("Batch error:", startError);
+      expect(errorSpy).toHaveBeenCalledWith("BEAST mode error:", startError);
       expect(document.getElementById("statusMessage").textContent).toContain(
-        "Batch error: beast failed",
+        "BEAST mode error: beast failed",
       );
-    });
-
-    it("processAllPending() waits for resume when already paused", async () => {
-      vi.useFakeTimers();
-      State.setCases([{ caseId: "C1" }]);
-      Form.validate.mockReturnValue({
-        isValid: true,
-        missing: [],
-        warnings: [],
-        hasWarnings: false,
-      });
-      ACGMEForm.fill.mockResolvedValue({ success: true, submitted: true });
-      Navigation.goToCase.mockImplementation(() => {});
-
-      BeastMode.isActive = true;
-      BeastMode.isPaused = true;
-      BeastMode.shouldStop = false;
-
-      const promise = BeastMode.processAllPending();
-      await Promise.resolve();
-      BeastMode.resume();
-      await vi.runAllTimersAsync();
-      await promise;
-
-      expect(ACGMEForm.fill).toHaveBeenCalledWith(true, { signal: undefined });
-      vi.useRealTimers();
     });
 
     it("processAllPending() unwinds when stopped while parked on a pause", async () => {
       vi.useFakeTimers();
       State.setCases([{ caseId: "C1" }]);
       Form.validate.mockReturnValue({
-        isValid: true,
-        missing: [],
+        isValid: false,
+        missing: ["Date"],
         warnings: [],
         hasWarnings: false,
       });
-      ACGMEForm.fill.mockResolvedValue({ success: true, submitted: true });
       Navigation.goToCase.mockImplementation(() => {});
 
-      BeastMode.isActive = true;
-      BeastMode.isPaused = true;
-      BeastMode.shouldStop = false;
+      BeastMode.controller = new AbortController();
 
       const promise = BeastMode.processAllPending();
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(BeastMode.isPaused).toBe(true);
       BeastMode.stop();
       await vi.runAllTimersAsync();
       // Awaiting this hangs if stop() leaves the pause promise unsettled
@@ -938,7 +758,7 @@ describe("App components", () => {
 
       expect(ACGMEForm.fill).not.toHaveBeenCalled();
       expect(document.getElementById("statusMessage").textContent).toContain(
-        "Batch stopped",
+        "BEAST mode stopped",
       );
       vi.useRealTimers();
     });
@@ -949,13 +769,13 @@ describe("App components", () => {
       Form.validate
         .mockReturnValueOnce({
           isValid: false,
-          missing: ["Attending"],
+          missing: ["Date"],
           warnings: [],
           hasWarnings: false,
         })
         .mockReturnValueOnce({
           isValid: false,
-          missing: ["Attending"],
+          missing: ["Date"],
           warnings: [],
           hasWarnings: false,
         })
@@ -967,12 +787,12 @@ describe("App components", () => {
         });
       ACGMEForm.fill.mockResolvedValue({ success: true, submitted: true });
       Navigation.goToCase.mockImplementation(() => {});
-      BeastMode.isActive = true;
-      BeastMode.shouldStop = false;
+      BeastMode.controller = new AbortController();
       const promise = BeastMode.processAllPending();
 
-      await vi.advanceTimersByTimeAsync(2000);
-      if (BeastMode.isPaused) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(BeastMode.isPaused).toBe(true);
         BeastMode.resume();
       }
 
@@ -1000,8 +820,7 @@ describe("App components", () => {
       Navigation.goToCase.mockImplementation(() => {});
       const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
-      BeastMode.isActive = true;
-      BeastMode.shouldStop = false;
+      BeastMode.controller = new AbortController();
       const promise = BeastMode.processAllPending();
 
       await vi.advanceTimersByTimeAsync(2000);
@@ -1047,7 +866,7 @@ describe("App components", () => {
         value: [{ name: "test.xlsx" }],
         configurable: true,
       });
-      fileInput.dispatchEvent(new Event("change"));
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
       expect(spy).toHaveBeenCalledWith({ name: "test.xlsx" });
     });
 
@@ -1081,14 +900,14 @@ describe("App components", () => {
       option.value = "2";
       select.appendChild(option);
       select.value = "2";
-      select.dispatchEvent(new Event("change"));
+      select.dispatchEvent(new Event("change", { bubbles: true }));
       expect(Navigation.goToCase).toHaveBeenCalledWith(2);
     });
 
     it("filterPending change calls Navigation.update", () => {
       document
         .getElementById("filterPending")
-        .dispatchEvent(new Event("change"));
+        .dispatchEvent(new Event("change", { bubbles: true }));
       expect(Navigation.update).toHaveBeenCalled();
     });
 
@@ -1139,23 +958,6 @@ describe("App components", () => {
       expect(ACGMEForm.fill).toHaveBeenCalledWith(false);
     });
 
-    it("clears a previous validation message when Fill only is now valid", () => {
-      document.getElementById("validationSummary").classList.remove("hidden");
-      Form.validate.mockReturnValue({
-        isValid: true,
-        missing: [],
-        warnings: [],
-        hasWarnings: false,
-      });
-      ACGMEForm.fill.mockResolvedValue({ success: true, submitted: false });
-      document.getElementById("fillBtn").click();
-      expect(
-        document
-          .getElementById("validationSummary")
-          .classList.contains("hidden"),
-      ).toBe(true);
-    });
-
     it("fillSubmitBtn click calls ACGMEForm.fill(true)", async () => {
       Form.validate.mockReturnValue({
         isValid: true,
@@ -1189,7 +991,7 @@ describe("App components", () => {
       }
     });
 
-    it("fillSubmitBtn with invalid form explains what to fix without submitting", async () => {
+    it("fillSubmitBtn blocks submission until required fields are corrected", async () => {
       Form.validate.mockReturnValue({
         isValid: false,
         missing: ["Attending"],
@@ -1200,31 +1002,12 @@ describe("App components", () => {
       document.getElementById("fillSubmitBtn").click();
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(ACGMEForm.fill).not.toHaveBeenCalled();
-    });
-
-    it("keeps fill warnings visible after advancing to the next case", async () => {
-      State.settings.showWarnings = true;
-      Form.validate.mockReturnValue({
-        isValid: true,
-        missing: [],
-        warnings: [],
-      });
-      ACGMEForm.fill.mockResolvedValue({
-        success: true,
-        submitted: true,
-        warnings: ["Used default attending"],
-      });
-      document.getElementById("fillSubmitBtn").click();
-      await vi.waitFor(() =>
-        expect(Navigation.goToNextPending).toHaveBeenCalled(),
-      );
-      expect(document.getElementById("statusMessage").textContent).toContain(
-        "Used default attending",
+      expect(document.getElementById("validationText").textContent).toContain(
+        "Attending",
       );
     });
 
     it("beastModeBtn click when inactive calls BeastMode.start", () => {
-      BeastMode.isActive = false;
       BeastMode.isPaused = false;
       const startSpy = vi
         .spyOn(BeastMode, "start")
@@ -1234,7 +1017,7 @@ describe("App components", () => {
     });
 
     it("beastModeBtn click when active calls BeastMode.stop", () => {
-      BeastMode.isActive = true;
+      BeastMode.controller = new AbortController();
       BeastMode.isPaused = false;
       const stopSpy = vi.spyOn(BeastMode, "stop").mockImplementation(() => {});
       document.getElementById("beastModeBtn").click();
@@ -1251,7 +1034,7 @@ describe("App components", () => {
     });
 
     it("beastModeStopBtn click calls BeastMode.stop while paused", () => {
-      BeastMode.isActive = true;
+      BeastMode.controller = new AbortController();
       BeastMode.isPaused = true;
       const stopSpy = vi.spyOn(BeastMode, "stop").mockImplementation(() => {});
       document.getElementById("beastModeStopBtn").click();
@@ -1290,7 +1073,9 @@ describe("App components", () => {
         warnings: [],
         hasWarnings: false,
       });
-      document.getElementById("asa").dispatchEvent(new Event("change"));
+      document
+        .getElementById("asa")
+        .dispatchEvent(new Event("change", { bubbles: true }));
       expect(Form.validate).toHaveBeenCalled();
     });
 
@@ -1308,7 +1093,7 @@ describe("App components", () => {
       opt.value = "5E";
       asa.appendChild(opt);
       asa.value = "5E";
-      asa.dispatchEvent(new Event("change"));
+      asa.dispatchEvent(new Event("change", { bubbles: true }));
       expect(Form.setRadioGroup).toHaveBeenCalledWith(
         "lifeThreateningPathology",
         "Non-Trauma",
@@ -1322,7 +1107,9 @@ describe("App components", () => {
         warnings: [],
         hasWarnings: false,
       });
-      document.getElementById("attending").dispatchEvent(new Event("change"));
+      document
+        .getElementById("attending")
+        .dispatchEvent(new Event("change", { bubbles: true }));
       expect(Form.validate).toHaveBeenCalled();
     });
 
@@ -1333,7 +1120,9 @@ describe("App components", () => {
         warnings: [],
         hasWarnings: false,
       });
-      document.getElementById("anesthesia").dispatchEvent(new Event("change"));
+      document
+        .getElementById("anesthesia")
+        .dispatchEvent(new Event("change", { bubbles: true }));
       expect(Form.validate).toHaveBeenCalled();
     });
 

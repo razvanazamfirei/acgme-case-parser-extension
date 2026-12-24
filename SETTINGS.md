@@ -21,7 +21,8 @@ Open settings from the gear icon in the popup header.
 
 ## Auto-fill Cardiac Case Extras
 
-When enabled, cardiac cases auto-apply common checks (if not already present):
+When enabled, the popup ticks the usual selections on cardiac cases, next to
+the ones in your file:
 
 - TEE
 - Arterial catheter
@@ -29,13 +30,19 @@ When enabled, cardiac cases auto-apply common checks (if not already present):
 - PA catheter
 - Ultrasound guidance
 
+Untick any that do not apply. The popup keeps your change for that case and
+sends only what is ticked.
+
 ## Auto-check Non-Trauma For ASA 5E
 
-When enabled, ASA `5E` with empty pathology automatically selects `Non-Trauma`.
+When enabled, ASA `5E` defaults to `Non-Trauma` until you choose a pathology.
+Changing ASA clears only an automatic default. Your manual choice stays with
+the case, including an explicit blank.
 
 ## Show Warnings
 
-Controls warning display in popup status messages for fuzzy/default mappings.
+Controls warnings for attending initials, defaults and unrecognized values.
+A failed requested selection always blocks submission, even with warnings off.
 
 ## Compliance Reminder
 

@@ -7,6 +7,11 @@ describe("Storage", () => {
   beforeEach(() => {
     State.reset();
     vi.resetAllMocks();
+    document.body.innerHTML = `
+      <p id="sessionSaveError" class="hidden"></p>
+      <p id="sessionLoadError" class="hidden"></p>
+      <p id="settingsLoadError" class="hidden"></p>
+      <button id="saveSettingsBtn"></button>`;
   });
 
   // -------------------------------------------------------------------------
@@ -55,10 +60,15 @@ describe("Storage", () => {
       expect(State.caseStatuses).toEqual({});
     });
 
-    it("returns false and logs on error", async () => {
+    it("reports a failed restore separately from an empty session", async () => {
       chrome.storage.local.get.mockRejectedValue(new Error("storage error"));
       const result = await Storage.loadState();
       expect(result).toBe(false);
+      expect(
+        document
+          .getElementById("sessionLoadError")
+          .classList.contains("hidden"),
+      ).toBe(false);
     });
   });
 
@@ -77,13 +87,45 @@ describe("Storage", () => {
         [STORAGE_KEYS.cases]: State.cases,
         [STORAGE_KEYS.currentIndex]: 0,
         [STORAGE_KEYS.caseStatuses]: { 0: "pending" },
-        [STORAGE_KEYS.caseAttempts]: {},
       });
     });
 
-    it("returns failure when progress cannot be saved", async () => {
-      chrome.storage.local.set.mockRejectedValue(new Error("write error"));
+    it("shows a persistent warning until the next successful save", async () => {
+      const alert = document.getElementById("sessionSaveError");
+      chrome.storage.local.set.mockRejectedValueOnce(new Error("write error"));
       await expect(Storage.saveState()).resolves.toBe(false);
+      expect(alert.classList.contains("hidden")).toBe(false);
+      await expect(Storage.saveState()).resolves.toBe(true);
+      expect(alert.classList.contains("hidden")).toBe(true);
+    });
+
+    it("writes independent snapshots in order and drains them before clearing", async () => {
+      const gate = Promise.withResolvers();
+      chrome.storage.local.set.mockReturnValueOnce(gate.promise);
+      State.setCases([{ caseId: "A" }]);
+      const first = Storage.saveState();
+      State.cases[0].caseId = "B";
+      State.setCaseStatus(0, "submitted");
+      const second = Storage.saveState();
+      const clearing = Storage.clearState();
+      await expect(Storage.saveState()).resolves.toBe(false);
+      expect(chrome.storage.local.set).toHaveBeenCalledTimes(1);
+      expect(chrome.storage.local.remove).not.toHaveBeenCalled();
+      gate.resolve();
+      await Promise.all([first, second, clearing]);
+      expect(
+        chrome.storage.local.set.mock.calls.map(([snapshot]) => [
+          snapshot[STORAGE_KEYS.cases][0].caseId,
+          snapshot[STORAGE_KEYS.caseStatuses][0],
+        ]),
+      ).toEqual([
+        ["A", "pending"],
+        ["B", "submitted"],
+      ]);
+      expect(chrome.storage.local.set.mock.invocationCallOrder[1]).toBeLessThan(
+        chrome.storage.local.remove.mock.invocationCallOrder[0],
+      );
+      expect(State.cases).toEqual([]);
     });
   });
 
@@ -92,53 +134,6 @@ describe("Storage", () => {
   // -------------------------------------------------------------------------
 
   describe("clearState()", () => {
-    it("removes the session after an earlier pending write settles", async () => {
-      State.setCases([{ caseId: "OLD" }]);
-      let stored = {};
-      let finishWrite;
-      chrome.storage.local.set.mockImplementation((data) => {
-        const snapshot = structuredClone(data);
-        return new Promise((resolve) => {
-          finishWrite = () => {
-            stored = snapshot;
-            resolve();
-          };
-        });
-      });
-      chrome.storage.local.remove.mockImplementation(async () => {
-        stored = {};
-      });
-      const saving = Storage.saveState();
-      const clearing = Storage.clearState();
-      finishWrite();
-      await Promise.all([saving, clearing]);
-      expect(stored[STORAGE_KEYS.cases]).toBeUndefined();
-      expect(State.cases).toEqual([]);
-    });
-
-    it("does not start another write while session removal is pending", async () => {
-      State.setCases([{ caseId: "OLD" }]);
-      let finishRemoval;
-      let removalStarted;
-      const started = new Promise((resolve) => {
-        removalStarted = resolve;
-      });
-      chrome.storage.local.remove.mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            finishRemoval = resolve;
-            removalStarted();
-          }),
-      );
-      const clearing = Storage.clearState();
-      await started;
-      const saved = await Storage.saveState();
-      finishRemoval();
-      await clearing;
-      expect(saved).toBe(false);
-      expect(chrome.storage.local.set).not.toHaveBeenCalled();
-    });
-
     it("removes all state keys and resets State", async () => {
       State.cases = [{ caseId: "Y" }];
       State.currentIndex = 1;
@@ -149,22 +144,38 @@ describe("Storage", () => {
         STORAGE_KEYS.cases,
         STORAGE_KEYS.currentIndex,
         STORAGE_KEYS.caseStatuses,
-        STORAGE_KEYS.caseAttempts,
+        "acgme_caseAttempts",
       ]);
       expect(State.cases).toEqual([]);
       expect(State.currentIndex).toBe(0);
     });
 
-    it("reports failure instead of pretending the session was cleared", async () => {
-      State.setCases([{ caseId: "KEEP" }]);
-      State.setCaseStatus(0, "review");
-      const cases = State.cases;
+    it("discards legacy recovery details only on explicit clear and keeps settings", async () => {
+      const local = {
+        acgme_caseAttempts: [{ caseId: "A", date: "3/4/2025" }],
+        [STORAGE_KEYS.cases]: [{ caseId: "A" }],
+        unrelated: true,
+      };
+      chrome.storage.local.get.mockResolvedValue(local);
+      chrome.storage.local.remove.mockImplementation(async (keys) => {
+        for (const key of keys) delete local[key];
+      });
+      await Storage.loadState();
+      expect(chrome.storage.local.get.mock.calls[0][0]).not.toContain(
+        "acgme_caseAttempts",
+      );
+      expect(local.acgme_caseAttempts).toHaveLength(1);
+      await Storage.clearState();
+      expect(local).toEqual({ unrelated: true });
+      expect(chrome.storage.sync.set).not.toHaveBeenCalled();
+    });
+
+    it("keeps the session available for retry after removal fails", async () => {
+      State.setCases([{ caseId: "X" }]);
       chrome.storage.local.remove.mockRejectedValue(new Error("remove error"));
       await expect(Storage.clearState()).rejects.toThrow("remove error");
-      expect(State.cases).toBe(cases);
-      expect(State.getCaseStatus(0)).toBe("review");
-      chrome.storage.local.set.mockResolvedValue(undefined);
-      expect(await Storage.saveState()).toBe(true);
+      expect(State.getCurrentCase().caseId).toBe("X");
+      await expect(Storage.saveState()).resolves.toBe(true);
     });
   });
 
@@ -192,9 +203,15 @@ describe("Storage", () => {
       expect(State.settings.submitDelay).toBe(before.submitDelay);
     });
 
-    it("swallows errors silently", async () => {
+    it("warns and prevents overwriting settings when sync is unavailable", async () => {
       chrome.storage.sync.get.mockRejectedValue(new Error("sync error"));
-      await expect(Storage.loadSettings()).resolves.toBeUndefined();
+      await Storage.loadSettings();
+      expect(document.getElementById("saveSettingsBtn").disabled).toBe(true);
+      expect(
+        document
+          .getElementById("settingsLoadError")
+          .classList.contains("hidden"),
+      ).toBe(false);
     });
   });
 

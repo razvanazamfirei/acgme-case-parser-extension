@@ -2,7 +2,7 @@
 
 ## Data Processing Scope
 
-The extension processes uploaded case files locally in the browser case window and
+The extension processes uploaded case files locally in the browser popup and
 fills the active ACGME case-entry web page.
 
 ## Compliance and Affiliation
@@ -17,17 +17,12 @@ fills the active ACGME case-entry web page.
 
 Stored locally:
 
-- `chrome.storage.local`: current session cases, current index, per-case status,
-  and recovery details for unconfirmed submissions (case ID, date, original tab
-  ID, and recent-case record keys). Recovery details are cleared when resolved.
+- `chrome.storage.local`: current session cases, current index, per-case status
 - `chrome.storage.sync`: user settings (institution, defaults, behavior toggles)
 
 ## Network Behavior
 
-- Submission verification reads the ACGME Last 5 Cases endpoint using the current
-  signed-in session. Requests contain the resident IDs and case-ID column label
-  already used by that page.
-- No third-party API calls.
+- No external API calls.
 - No telemetry.
 - No analytics beacons.
 - Host permission is limited to:
@@ -40,8 +35,9 @@ Stored locally:
 
 ## User Controls
 
-- Clear Session button removes loaded case/session state.
-- Settings can be updated at any time in the case window.
+- Clear Session removes the loaded cases, index, statuses and any recovery
+  details left by version 1.5.2 in local storage. It keeps your synced settings.
+- You can update settings in the popup between case operations.
 
 ## Security Posture
 

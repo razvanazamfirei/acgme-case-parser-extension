@@ -1,4 +1,3 @@
-import fuzzysort from "fuzzysort";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Excel } from "../src/popup/excel.js";
 import "../src/content/content.js";
@@ -20,11 +19,15 @@ const {
   getFieldId,
   getVisibleErrors,
   handleMessage,
+  resetCaseSentForTests,
   setInputValue,
   setSelectValue,
   submitCase,
+  submitOutcome,
   uncheckAllProcedures,
 } = contentTestApi;
+
+beforeEach(resetCaseSentForTests);
 
 // content.js registers its listener at import time, and Vitest clears mock call
 // history before each test, so this has to be read here at module scope.
@@ -38,7 +41,7 @@ const registeredListener =
 function buildFormDOM() {
   history.replaceState({}, "", "/ads/CaseLogs/CaseEntry/New");
   document.body.innerHTML = `
-    <form method="post" action="/ads/CaseLogs/CaseEntry/Insert">
+    <form action="/ads/CaseLogs/CaseEntry/Insert" method="post">
     <div id="case-id-container">
       <label class="form-label">Case ID Label
         <div><!-- label wrapper --></div>
@@ -158,6 +161,18 @@ function buildFormDOM() {
   document
     .querySelector("form")
     .addEventListener("submit", (event) => event.preventDefault());
+}
+
+function prepareSubmission(data = {}) {
+  const row = { caseId: "A", date: "1/15/2024", anesthesia: "GA", ...data };
+  const result = fillCase(row);
+  expect(result.success, result.errors.join(", ")).toBe(true);
+  return {
+    caseId: row.caseId,
+    date: row.date,
+    anesthesia: row.anesthesia,
+    fillId: result.fillId,
+  };
 }
 
 function checked(id) {
@@ -367,17 +382,6 @@ describe("findAttendingId", () => {
       </select>`;
   });
 
-  it.each(["SMITH, JANE", "SMITH, JAMES"])(
-    "rejects a different full first name: %s",
-    (name) => {
-      expect(findAttendingId(name)).toBeNull();
-    },
-  );
-
-  it("rejects conflicting full middle names", () => {
-    expect(findAttendingId("LEE, DAVID CHRISTOPHER")).toBeNull();
-  });
-
   it("returns null when Attendings select is missing", () => {
     document.body.innerHTML = "";
     expect(findAttendingId("SMITH, JOHN")).toBeNull();
@@ -469,36 +473,10 @@ describe("findAttendingId", () => {
       <select id="Attendings">
         <option value="200">SMITH</option>
       </select>`;
-    // No name-based match; fuzzy fallback should not satisfy the confidence threshold.
     expect(findAttendingId("SMITH, J")).toBeNull();
   });
 
-  it("returns value via fuzzy match when no name-based match exists", () => {
-    // "HERNANEZ, CARLOS" (typo) has no name-based match for "HERNANDEZ, CARLOS"
-    // but fuzzysort finds it as the sole close match
-    document.body.innerHTML = `
-      <select id="Attendings">
-        <option value="200">HERNANDEZ, CARLOS</option>
-      </select>`;
-    expect(findAttendingId("HERNANEZ, CARLOS")).toBe("200");
-  });
-
-  it("returns null when fuzzy top score is below confidence threshold", () => {
-    const goSpy = vi.spyOn(fuzzysort, "go").mockReturnValue([
-      {
-        obj: { value: "100", text: "SMITH, JOHN" },
-        score: 0.3,
-      },
-    ]);
-
-    try {
-      expect(findAttendingId("UNKNOWN DOCTOR")).toBeNull();
-    } finally {
-      goSpy.mockRestore();
-    }
-  });
-
-  it("returns null when the runner-up is nearly as good a fuzzy match", () => {
+  it("returns null for a last name alone", () => {
     document.body.innerHTML = `
       <select id="Attendings">
         <option value="300">LEE, ANNA</option>
@@ -507,14 +485,30 @@ describe("findAttendingId", () => {
     expect(findAttendingId("LEE")).toBeNull();
   });
 
-  it("scores fuzzy matches on the 0-1 scale fuzzysort actually returns", () => {
-    document.body.innerHTML = `
-      <select id="Attendings">
-        <option value="400">O'CONNOR-BAILEY, SEBASTIAN</option>
-      </select>`;
-    // Punctuation-only difference: must clear the threshold, which it cannot do
-    // if scores are rescaled as though they were negative.
-    expect(findAttendingId("OCONNOR BAILEY SEBASTIAN")).toBe("400");
+  it.each([
+    ["HERNANEZ, CARLOS", "HERNANDEZ, CARLOS"],
+    ["CHEN, LI", "CHENG, LI"],
+    ["LI, NA", "LIN, A"],
+    ["LEE, ANA CHARLES", "LEE, ANA CHRISTOPHER"],
+    ["SMITH, JACK", "SMITH, JOHN"],
+    ["MIRANDA, JAMES", "MIRANDA, JIM"],
+    ["O'Connor Bailey, Seb", "O'CONNOR-BAILEY, SEBASTIAN"],
+    ["DE LA CRUZ, MARIA", "DE LA CRUZ, ANA"],
+    ["VAN DYKE, ANN", "VAN HORN, ANN"],
+  ])("does not accept %s for %s", (name, option) => {
+    document.body.innerHTML = `<select id="Attendings"><option value="1">${option}</option></select>`;
+    expect(findAttendingId(name)).toBeNull();
+  });
+
+  it.each([
+    ["OCONNOR BAILEY SEBASTIAN", "O'CONNOR-BAILEY, SEBASTIAN"],
+    ["MU\u00d1OZ, ANA", "MUNOZ, ANA B"],
+    ["DE LA CRUZ, MARIA", "DELACRUZ, MARIA T"],
+    ["SMITH, J.P.", "SMITH, JOHN PAUL"],
+    ["SMITH JOHN A", "SMITH, JOHN"],
+  ])("accepts %s for %s", (name, option) => {
+    document.body.innerHTML = `<select id="Attendings"><option value="1">${option}</option></select>`;
+    expect(findAttendingId(name)).toBe("1");
   });
 });
 
@@ -554,20 +548,14 @@ describe("getVisibleErrors", () => {
   it("collects visible field-validation-error text", () => {
     document.body.innerHTML = `
       <span class="field-validation-error">Date is required</span>`;
-    const errors = getVisibleErrors();
-    // In happy-dom, offsetParent for appended elements may be null;
-    // check that the function runs without throwing and returns an array
-    expect(Array.isArray(errors)).toBe(true);
+    expect(getVisibleErrors()).toEqual(["Date is required"]);
   });
 
   it("deduplicates identical error messages", () => {
     document.body.innerHTML = `
       <span class="field-validation-error">Same error</span>
       <span class="validation-summary-errors">Same error</span>`;
-    const errors = getVisibleErrors();
-    // At most 1 entry for "Same error"
-    const sameCount = errors.filter((e) => e === "Same error").length;
-    expect(sameCount).toBeLessThanOrEqual(1);
+    expect(getVisibleErrors()).toEqual(["Same error"]);
   });
 });
 
@@ -595,8 +583,6 @@ describe("fillCase", () => {
     monitoring: "",
     institution: "",
     defaultAttending: "",
-    cardiacAutoFill: false,
-    auto5EPathology: false,
     showWarnings: true,
   };
 
@@ -617,85 +603,6 @@ describe("fillCase", () => {
     const result = fillCase({ ...baseCase });
     expect(result.success).toBe(true);
   });
-
-  it("clears prior comments, radios, dates, age and case identifiers", () => {
-    fillCase({
-      ...baseCase,
-      difficultAirway: "Unanticipated",
-      lifeThreateningPathology: "Trauma",
-    });
-    fillCase({
-      ...baseCase,
-      caseId: "",
-      date: "",
-      ageCategory: "",
-      comments: "",
-      difficultAirway: "",
-      lifeThreateningPathology: "",
-    });
-    expect(document.getElementById("Comments").value).toBe("");
-    expect(document.getElementById(getFieldId("caseId")).value).toBe("");
-    expect(document.getElementById(getFieldId("date")).value).toBe("");
-    expect(document.getElementById("PatientTypes").value).toBe("");
-    expect(checked("CaseTypes_149")).toBe(false);
-    expect(checked("CaseTypes_134")).toBe(false);
-  });
-
-  it("fails when target controls are missing even with warnings disabled", () => {
-    document.body.innerHTML = "";
-    const result = fillCase({ ...baseCase, showWarnings: false });
-    expect(result.success).toBe(false);
-    expect(result.errors[0]).toContain("Open a new ACGME case entry form");
-  });
-
-  it("fails when a requested select option or procedure is absent", () => {
-    document.getElementById("156632").remove();
-    const result = fillCase({ ...baseCase, institution: "not-an-option" });
-    expect(result.success).toBe(false);
-    expect(result.errors).toContain(
-      "Could not fill required field: institution",
-    );
-    expect(result.errors).toContain("Could not fill required field: asa");
-  });
-
-  it.each([
-    ["airway", "Mask", "156650"],
-    ["airway", "Video Laryngoscope", "1256335"],
-    ["vascularAccess", "PA Catheter", "156700"],
-    ["monitoring", "TEE", "156707"],
-    ["difficultAirway", "Anticipated", "CaseTypes_148"],
-    ["lifeThreateningPathology", "Trauma", "CaseTypes_134"],
-    ["neuraxialBlockadeSite", "Lumbar", "n102"],
-    ["peripheralNerveBlockadeSite", "Femoral", "156735"],
-  ])("fails if the selected %s cannot be filled", (field, value, id) => {
-    document.getElementById(id).disabled = true;
-    const result = fillCase({
-      ...baseCase,
-      [field]: value,
-      showWarnings: false,
-    });
-    expect(result.success).toBe(false);
-    expect(result.errors.length).toBeGreaterThan(0);
-  });
-
-  it("fails if a previous checked procedure cannot be cleared", () => {
-    const stale = document.getElementById("156655");
-    stale.checked = true;
-    stale.disabled = true;
-    expect(fillCase(baseCase).success).toBe(false);
-  });
-
-  it.each(["", "New comments"])(
-    "fails if read-only comments retain stale text (%s)",
-    (comments) => {
-      const field = document.getElementById("Comments");
-      field.value = "Previous case";
-      field.readOnly = true;
-      const result = fillCase({ ...baseCase, comments });
-      expect(result.success).toBe(false);
-      expect(field.value).toBe("Previous case");
-    },
-  );
 
   it("fills attending and records it in filled", () => {
     const result = fillCase({ ...baseCase });
@@ -738,41 +645,189 @@ describe("fillCase", () => {
       defaultAttending: "FACULTY, FACULTY",
       showWarnings: true,
     });
-    expect(result.warnings.some((w) => w.includes("default attending"))).toBe(
-      true,
+    expect(result.warnings).toContain(
+      'No single match for attending "NOTFOUND", used default FACULTY, FACULTY',
     );
   });
 
-  it("uses unique non-exact fallback match when strict lookup returns null", () => {
-    const originalGetElementById = document.getElementById.bind(document);
-    let attendingLookupCount = 0;
-    const getByIdSpy = vi
-      .spyOn(document, "getElementById")
-      .mockImplementation((id) => {
-        if (id === "Attendings") {
-          attendingLookupCount += 1;
-          if (attendingLookupCount === 2) {
-            return null;
-          }
-        }
-        return originalGetElementById(id);
-      });
+  it.each(["SMITH, J", "SMITH J."])(
+    "selects an attending written differently and says so: %s",
+    (attending) => {
+      const result = fillCase({ ...baseCase, ageCategory: "d", attending });
+      expect(document.getElementById("Attendings").value).toBe("100");
+      expect(result.warnings).toEqual([
+        `Attending "${attending}" matched to "SMITH, JOHN"`,
+      ]);
+    },
+  );
 
-    try {
+  it("uses FACULTY for a last name that is not in the list", () => {
+    const result = fillCase({ ...baseCase, attending: "SMIT, JOHN" });
+    expect(document.getElementById("Attendings").value).toBe("102");
+    expect(result.warnings).toContain(
+      'No single match for attending "SMIT, JOHN", used FACULTY, FACULTY',
+    );
+  });
+
+  it("adds no note for an exact attending", () => {
+    const result = fillCase({ ...baseCase, ageCategory: "d" });
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("does not choose between two attendings that match equally well", () => {
+    const select = document.getElementById("Attendings");
+    select.insertAdjacentHTML(
+      "beforeend",
+      '<option value="104">SMITH, JAMES</option>',
+    );
+    const result = fillCase({ ...baseCase, attending: "SMITH, J" });
+    expect(select.value).toBe("102");
+    expect(result.warnings).toContain(
+      'No single match for attending "SMITH, J", used FACULTY, FACULTY',
+    );
+  });
+
+  it("does not keep the previous attending when nothing matches", () => {
+    const select = document.getElementById("Attendings");
+    fillCase(baseCase);
+    expect(select.value).toBe("100");
+    select.querySelector('[value="102"]').remove();
+    fillCase({ ...baseCase, attending: "NOBODY HERE" });
+    expect(select.value).toBe("");
+  });
+
+  it("names the age ACGME will use when the case has none", () => {
+    const result = fillCase({ ...baseCase, ageCategory: "" });
+    expect(result.filled).not.toContain("age");
+    expect(result.warnings).toContain('Age not set. ACGME has "Adult"');
+  });
+
+  it("reports a field that ACGME does not offer", () => {
+    document.getElementById("156632").remove();
+    const result = fillCase({ ...baseCase, asa: "2" });
+    expect(result.filled).not.toContain("asa");
+    expect(result.success).toBe(false);
+    expect(result.errors).toContain("Could not set ASA 2 in ACGME");
+  });
+
+  it("refuses the edit page of an existing case", () => {
+    const form = document.querySelector("form");
+    form.setAttribute("action", "/ads/CaseLogs/CaseEntry/Update/1");
+    const result = fillCase({ ...baseCase });
+    expect(result.success).toBe(false);
+    expect(document.getElementById("Attendings").value).toBe("");
+    form.setAttribute("action", "/ads/CaseLogs/CaseEntry/Insert");
+    expect(fillCase({ ...baseCase }).success).toBe(true);
+  });
+
+  it.each([
+    ["Edit/123", null, "post"],
+    ["Edit/123", "/ads/CaseLogs/CaseEntry/Insert", "post"],
+    ["New", null, "post"],
+    ["New", "", "post"],
+    ["New", "Insert", "get"],
+    ["New", "https://other.example/ads/CaseLogs/CaseEntry/Insert", "post"],
+    ["New", "Insert/123", "post"],
+  ])(
+    "leaves unsafe forms untouched on %s with action %s and method %s",
+    (path, action, method) => {
+      history.replaceState({}, "", `/ads/CaseLogs/CaseEntry/${path}`);
+      const form = document.querySelector("form");
+      if (action === null) form.removeAttribute("action");
+      else form.setAttribute("action", action);
+      form.method = method;
+      const input = document.getElementById("caseIdInput");
+      input.value = "Original";
+      expect(fillCase(baseCase).success).toBe(false);
+      expect(input.value).toBe("Original");
+    },
+  );
+
+  it.each(["caseIdInput", "dateInput"])(
+    "requires a usable %s and reads it back after page handlers",
+    (id) => {
+      const input = document.getElementById(id);
+      const row = { ...baseCase, showWarnings: false };
+      input.disabled = true;
+      expect(fillCase(row).success).toBe(false);
+      input.disabled = false;
+      input.readOnly = true;
+      expect(fillCase(row).success).toBe(false);
+      input.readOnly = false;
+      input.addEventListener("change", () => {
+        input.value = "1/1/2001";
+      });
+      expect(fillCase(row).success).toBe(false);
+      input.remove();
+      expect(fillCase(row).success).toBe(false);
+    },
+  );
+
+  it.each([{ caseId: " " }, { date: "2/30/2024" }])(
+    "blocks invalid required data %o",
+    (data) => {
+      expect(fillCase({ ...baseCase, ...data }).success).toBe(false);
+    },
+  );
+
+  it("allows harmless date padding", () => {
+    const dateInput = document.getElementById("dateInput");
+    dateInput.addEventListener("change", () => {
+      dateInput.value = "01/05/2024";
+    });
+    expect(fillCase({ ...baseCase, date: "1/5/2024" }).success).toBe(true);
+  });
+
+  it.each(["disabled", "cancelled"])(
+    "refuses to carry over a previous procedure if reset is %s",
+    (mode) => {
+      const previous = document.getElementById("156641");
+      previous.checked = true;
+      if (mode === "disabled") previous.disabled = true;
+      else
+        previous.addEventListener("click", (event) => event.preventDefault());
+      const result = fillCase({ ...baseCase, showWarnings: false });
+      expect(result.success).toBe(false);
+      expect(result.errors[0]).toContain("clear");
+      expect(checked("1256330")).toBe(false);
+    },
+  );
+
+  it.each([
+    ["1256330", {}],
+    ["Institutions", { institution: "CHOP" }],
+    ["PatientTypes", {}],
+    ["n102", { anesthesia: "Spinal", neuraxialBlockadeSite: "Lumbar" }],
+    ["CaseTypes_46", { lifeThreateningPathology: "Non-Trauma" }],
+    [
+      "156700",
+      { isStandaloneLine: true, anesthesia: "", vascularAccess: "PA Catheter" },
+    ],
+  ])(
+    "blocks a missing or disabled selection %s with warnings off",
+    (id, fields) => {
+      const row = { ...baseCase, ...fields, showWarnings: false };
+      const el = document.getElementById(id);
+      el.disabled = true;
+      expect(fillCase(row).success).toBe(false);
+      el.remove();
+      expect(fillCase(row).success).toBe(false);
+    },
+  );
+
+  it.each(["", "Ultrasound Guided"])(
+    "requires a catheter even when vascular access is '%s'",
+    (vascularAccess) => {
       const result = fillCase({
         ...baseCase,
-        attending: "SMITH, J",
-        showWarnings: true,
+        isStandaloneLine: true,
+        anesthesia: "",
+        vascularAccess,
       });
-
-      expect(result.filled).toContain("attending");
-      expect(result.warnings.some((w) => w.includes("not found exactly"))).toBe(
-        true,
-      );
-    } finally {
-      getByIdSpy.mockRestore();
-    }
-  });
+      expect(result.success).toBe(false);
+      expect(result.errors[0]).toContain("catheter");
+    },
+  );
 
   it("sets age category select", () => {
     fillCase({ ...baseCase, ageCategory: "b" });
@@ -797,6 +852,61 @@ describe("fillCase", () => {
   it("checks airway device checkbox", () => {
     fillCase({ ...baseCase, airway: "Nasal ETT" });
     expect(checked("156655")).toBe(true);
+  });
+
+  it("keeps explicit parser values even with cardiac defaults off", () => {
+    fillCase({
+      ...baseCase,
+      asa: "6",
+      airway: "Double Lumen Tube",
+      vascularAccess: "Pulmonary Artery Catheter",
+      monitoring: "Electrophysiologic mon",
+    });
+    for (const id of ["156631", "1256336", "156700", "156708"])
+      expect(checked(id)).toBe(true);
+  });
+
+  it("clears the previous case's radios, comments, and age on a second fill", () => {
+    fillCase({
+      ...baseCase,
+      difficultAirway: "Anticipated",
+      lifeThreateningPathology: "Trauma",
+    });
+    expect(checked("CaseTypes_148")).toBe(true);
+    expect(checked("CaseTypes_134")).toBe(true);
+    fillCase({ ...baseCase, ageCategory: "", comments: "" });
+    expect(checked("CaseTypes_148")).toBe(false);
+    expect(checked("CaseTypes_134")).toBe(false);
+    expect(document.getElementById("Comments").value).toBe("");
+    expect(document.getElementById("PatientTypes").value).toBe("");
+  });
+
+  it("preserves page defaults and manual changes on blank input", () => {
+    const age = document.getElementById("PatientTypes");
+    const comments = document.getElementById("Comments");
+    age.value = "33";
+    fillCase({ ...baseCase, ageCategory: "" });
+    expect(age.value).toBe("33");
+    comments.value = "Manual correction";
+    fillCase({ ...baseCase, comments: "" });
+    expect(comments.value).toBe("Manual correction");
+  });
+
+  it("respects cleared sites even when the original comments remain", () => {
+    fillCase({
+      ...baseCase,
+      anesthesia: "PNB Single",
+      peripheralNerveBlockadeSite: "",
+      comments: "Block: Femoral",
+    });
+    expect(checked("156735")).toBe(false);
+    fillCase({
+      ...baseCase,
+      anesthesia: "Epidural",
+      neuraxialBlockadeSite: "",
+      comments: "Block: Lumbar",
+    });
+    expect(checked("n102")).toBe(false);
   });
 
   it("handles ETT alias for Oral ETT", () => {
@@ -825,6 +935,23 @@ describe("fillCase", () => {
     expect(checked("1256335")).toBe(true);
   });
 
+  it("ticks only what the popup sent, without defaults of its own", () => {
+    const { filled } = fillCase({
+      ...baseCase,
+      asa: "5E",
+      airway: "",
+      procedureCategory: "Cardiac with CPB",
+      vascularAccess: "Arterial Catheter",
+    });
+    expect(
+      filled.filter((field) =>
+        /^(airway|vascular|monitoring|life)/.test(field),
+      ),
+    ).toEqual(["vascular:Arterial Catheter"]);
+    for (const id of ["156707", "1256339", "156693", "156700", "CaseTypes_46"])
+      expect(checked(id)).toBe(false);
+  });
+
   it("checks procedure category", () => {
     fillCase({ ...baseCase, procedureCategory: "Cardiac without CPB" });
     expect(checked("156682")).toBe(true);
@@ -834,87 +961,10 @@ describe("fillCase", () => {
     fillCase({
       ...baseCase,
       procedureCategory: "Other (procedure cat)",
-      cardiacAutoFill: false,
     });
     // No cardiac codes should be checked
     expect(checked("156681")).toBe(false);
     expect(checked("156682")).toBe(false);
-  });
-
-  it("auto-fills cardiac monitoring and access for Cardiac with CPB", () => {
-    const result = fillCase({
-      ...baseCase,
-      procedureCategory: "Cardiac with CPB",
-      cardiacAutoFill: true,
-      vascularAccess: "",
-      monitoring: "",
-    });
-    expect(checked("156707")).toBe(true); // TEE
-    expect(checked("1256338")).toBe(true); // Arterial Catheter
-    expect(checked("1256339")).toBe(true); // Central Venous
-    expect(checked("156693")).toBe(true); // Ultrasound
-    expect(checked("156700")).toBe(true); // PA Catheter
-    expect(result.filled).toContain("cardiac:TEE");
-  });
-
-  it("skips cardiac auto-fill items already present in data", () => {
-    fillCase({
-      ...baseCase,
-      procedureCategory: "Cardiac with CPB",
-      cardiacAutoFill: true,
-      vascularAccess: "Arterial Catheter",
-      monitoring: "TEE",
-    });
-    // Both already specified — auto-fill skips them (still ends up checked via vascularAccess)
-    expect(checked("156707")).toBe(true); // TEE from monitoring field
-    expect(checked("1256338")).toBe(true); // Arterial from vascularAccess
-  });
-
-  it("skips cardiac auto-fill when cardiacAutoFill is false", () => {
-    fillCase({
-      ...baseCase,
-      procedureCategory: "Cardiac with CPB",
-      cardiacAutoFill: false,
-      vascularAccess: "",
-      monitoring: "",
-    });
-    expect(checked("156707")).toBe(false);
-  });
-
-  it("auto-checks DLT for Intrathoracic non-cardiac when airway is empty", () => {
-    const result = fillCase({
-      ...baseCase,
-      procedureCategory: "Intrathoracic non-cardiac",
-      airway: "",
-      cardiacAutoFill: false,
-    });
-    expect(checked("156683")).toBe(true);
-    expect(checked("1256336")).toBe(true);
-    expect(result.filled).toContain("thoracic:DLT");
-  });
-
-  it("skips thoracic DLT auto-fill when airway already specifies DLT", () => {
-    const result = fillCase({
-      ...baseCase,
-      procedureCategory: "Intrathoracic non-cardiac",
-      airway: "DLT",
-      cardiacAutoFill: false,
-    });
-    expect(checked("1256336")).toBe(true);
-    expect(result.filled).toContain("airway:DLT");
-    expect(result.filled).not.toContain("thoracic:DLT");
-  });
-
-  it("does not auto-check DLT for non-thoracic procedure categories", () => {
-    fillCase({
-      ...baseCase,
-      procedureCategory: "Cardiac without CPB",
-      airway: "",
-      cardiacAutoFill: false,
-      vascularAccess: "",
-      monitoring: "",
-    });
-    expect(checked("1256336")).toBe(false);
   });
 
   it("checks vascular access", () => {
@@ -942,29 +992,9 @@ describe("fillCase", () => {
     expect(document.getElementById("CaseTypes_149").checked).toBe(true);
   });
 
-  it("auto-checks Non-Trauma for 5E cases when auto5EPathology=true", () => {
-    fillCase({ ...baseCase, asa: "5E", auto5EPathology: true });
-    expect(document.getElementById("CaseTypes_46").checked).toBe(true);
-  });
-
-  it("does not auto-check 5E pathology when disabled", () => {
-    fillCase({ ...baseCase, asa: "5E", auto5EPathology: false });
-    expect(document.getElementById("CaseTypes_46").checked).toBe(false);
-  });
-
   it("checks explicit life-threatening pathology", () => {
     fillCase({ ...baseCase, lifeThreateningPathology: "Trauma" });
     expect(document.getElementById("CaseTypes_134").checked).toBe(true);
-  });
-
-  it("does not add 5E warning when showWarnings=false", () => {
-    const result = fillCase({
-      ...baseCase,
-      asa: "5E",
-      auto5EPathology: true,
-      showWarnings: false,
-    });
-    expect(result.warnings.some((w) => w.includes("Non-Trauma"))).toBe(false);
   });
 
   it("sets institution via INSTITUTION_MAP", () => {
@@ -989,7 +1019,6 @@ describe("fillCase", () => {
     fillCase({
       ...baseCase,
       procedureCategory: "Cesarean del",
-      cardiacAutoFill: false,
     });
     expect(checked("156692")).toBe(true);
   });
@@ -998,7 +1027,6 @@ describe("fillCase", () => {
     fillCase({
       ...baseCase,
       procedureCategory: "Vaginal del",
-      cardiacAutoFill: false,
     });
     expect(checked("156690")).toBe(true);
   });
@@ -1007,7 +1035,6 @@ describe("fillCase", () => {
     fillCase({
       ...baseCase,
       procedureCategory: "Intracerebral",
-      cardiacAutoFill: false,
     });
     expect(checked("156689")).toBe(true);
   });
@@ -1046,7 +1073,7 @@ describe("fillCase", () => {
     expect(checked("156708")).toBe(true);
   });
 
-  it("records warning when no attending found and FACULTY fallback is absent", () => {
+  it("blocks when no attending matches and FACULTY fallback is absent", () => {
     // Remove FACULTY, FACULTY from DOM so facultyId lookup returns null
     const select = document.getElementById("Attendings");
     const facultyOpt = Array.from(select.options).find(
@@ -1060,7 +1087,8 @@ describe("fillCase", () => {
       defaultAttending: "",
       showWarnings: true,
     });
-    expect(result.warnings.some((w) => w.includes("no matching option"))).toBe(
+    expect(result.success).toBe(false);
+    expect(result.errors.some((w) => w.includes("no matching option"))).toBe(
       true,
     );
   });
@@ -1074,23 +1102,89 @@ describe("fillCase", () => {
     expect(result.warnings).toHaveLength(0);
   });
 
-  it("rejects an unmapped anesthesia type", () => {
+  it.each([
+    ["CSE", false, true, true],
+    ["GA; CSE", true, true, true],
+    ["GA; Epidural", true, false, true],
+    ["DPE", false, false, true],
+    ["GA; DPE", true, false, true],
+    ["Spinal", false, true, false],
+    ["Epidural", false, false, true],
+    ["GA", true, false, false],
+  ])(
+    "selects the individual anesthesia techniques for %s",
+    (anesthesia, ga, spinal, epidural) => {
+      fillCase({ ...baseCase, anesthesia: "CSE" });
+      document.getElementById("156646").checked = true;
+      const result = fillCase({ ...baseCase, anesthesia });
+      expect(result.success).toBe(true);
+      expect(result.filled).toContain("anesthesia");
+      expect(checked("1256330")).toBe(ga);
+      expect(checked("1256331")).toBe(spinal);
+      expect(checked("1256332")).toBe(epidural);
+      expect(checked("156646")).toBe(false);
+    },
+  );
+
+  it.each(["CSE", "GA; CSE", "GA; Epidural", "Epidural"])(
+    "blocks a partial %s fill even with warnings turned off",
+    (anesthesia) => {
+      document.getElementById("1256332").remove();
+      const result = fillCase({
+        ...baseCase,
+        anesthesia,
+        showWarnings: false,
+      });
+      expect(result.success).toBe(false);
+      expect(result.filled).not.toContain("anesthesia");
+      expect(result.errors[0]).toContain("Epidural");
+    },
+  );
+
+  it.each([
+    ["GA; Epidural", "1256331"],
+    ["Epidural", "1256331"],
+    ["CSE", "1256330"],
+  ])(
+    "blocks an unexpected checkbox for %s before saving",
+    async (anesthesia, id) => {
+      const request = prepareSubmission({ ...baseCase, anesthesia });
+      document.getElementById(id).checked = true;
+      const click = vi.spyOn(document.getElementById("submitButton"), "click");
+      expect((await submitCase(request)).success).toBe(false);
+      expect(click).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rechecks both CSE components just before submission", async () => {
+    const request = prepareSubmission({ ...baseCase, anesthesia: "CSE" });
+    document.getElementById("1256331").checked = false;
+    const click = vi.spyOn(document.getElementById("submitButton"), "click");
+    const result = await submitCase(request);
+    expect(result.success).toBe(false);
+    expect(result.errors[0]).toContain("Spinal");
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("refuses a second combined label or a missing GA component before saving", async () => {
+    const request = prepareSubmission({ ...baseCase, anesthesia: "GA; CSE" });
+    const click = vi.spyOn(document.getElementById("submitButton"), "click");
+    document.getElementById("156646").checked = true;
+    expect((await submitCase(request)).success).toBe(false);
+    document.getElementById("156646").checked = false;
+    document.getElementById("1256330").checked = false;
+    expect((await submitCase(request)).success).toBe(false);
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("blocks unknown anesthesia type", () => {
     const result = fillCase({ ...baseCase, anesthesia: "UNKNOWN_TYPE" });
     expect(result.success).toBe(false);
   });
 
-  it("rejects an unmapped ASA", () => {
+  it("blocks unknown ASA", () => {
     const result = fillCase({ ...baseCase, asa: "9" });
     expect(result.success).toBe(false);
-  });
-
-  it("handles Cardiac without CPB auto-fill", () => {
-    fillCase({
-      ...baseCase,
-      procedureCategory: "Cardiac without CPB",
-      cardiacAutoFill: true,
-    });
-    expect(checked("156707")).toBe(true); // TEE auto-fill
   });
 
   it("handles PNB Single anesthesia", () => {
@@ -1179,7 +1273,7 @@ describe("fillCase", () => {
     ).toBe(true);
   });
 
-  it("suppresses peripheral block console warnings when showWarnings=false", () => {
+  it("blocks a missing peripheral block selection even when warnings are off", () => {
     console.warn.mockClear();
     document.getElementById("1911477")?.remove();
 
@@ -1191,6 +1285,8 @@ describe("fillCase", () => {
     });
 
     expect(result.warnings).toEqual([]);
+    expect(result.success).toBe(false);
+    expect(result.errors[0]).toContain("peripheral block site");
     expect(console.warn).not.toHaveBeenCalled();
   });
 
@@ -1276,77 +1372,249 @@ describe("fillCase", () => {
 // ---------------------------------------------------------------------------
 
 describe("submitCase", () => {
+  let request;
   beforeEach(() => {
     vi.useFakeTimers();
     buildFormDOM();
+    request = prepareSubmission();
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("reports an unconfirmed attempt after clicking without validation errors", async () => {
-    const btn = document.getElementById("submitButton");
-    const clickSpy = vi.spyOn(btn, "click");
-    const promise = submitCase();
-    await vi.runAllTimersAsync();
-    const result = await promise;
-    expect(clickSpy).toHaveBeenCalled();
-    expect(result.success).toBe(false);
-    expect(result.uncertain).toBe(true);
-  });
+  it.each([true, false])(
+    "invalidates the old request on a second fill, success=%s",
+    async (valid) => {
+      const next = fillCase({
+        caseId: "A",
+        date: valid ? request.date : "",
+        anesthesia: "GA",
+        comments: "SECOND",
+      });
+      expect(next.success).toBe(valid);
+      expect(next.fillId).not.toBe(request.fillId);
+      const click = vi.spyOn(document.getElementById("submitButton"), "click");
+      expect((await submitCase(request)).success).toBe(false);
+      expect(click).not.toHaveBeenCalled();
+    },
+  );
 
-  it("does not click a disabled submit button", async () => {
-    const button = document.getElementById("submitButton");
-    button.disabled = true;
-    const click = vi.spyOn(button, "click");
-    expect((await submitCase()).success).toBe(false);
-    expect(click).not.toHaveBeenCalled();
-  });
-
-  it("rejects a form that changed after filling", async () => {
+  it.each([
+    ["form", "action", "Update/1"],
+    ["form", "method", "get"],
+    ["#submitButton", "type", "reset"],
+    ["#submitButton", "formmethod", "get"],
+    ["#submitButton", "formaction", "Update/1"],
+  ])("rechecks %s %s before clicking", async (selector, attribute, value) => {
     const click = vi.spyOn(document.getElementById("submitButton"), "click");
-    expect(
-      (await submitCase({ caseId: "OTHER", date: "1/1/2026" })).success,
-    ).toBe(false);
+    document.querySelector(selector).setAttribute(attribute, value);
+    expect((await submitCase(request)).success).toBe(false);
     expect(click).not.toHaveBeenCalled();
+  });
+
+  it("will not submit a replacement form with identical controls", async () => {
+    const form = document.querySelector("form");
+    form.replaceWith(form.cloneNode(true));
+    const click = vi.spyOn(document.getElementById("submitButton"), "click");
+    expect((await submitCase(request)).success).toBe(false);
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("rejects a button owned by another form", async () => {
+    const button = document.getElementById("submitButton");
+    // happy-dom resolves the parent over the button's explicit form owner.
+    vi.spyOn(button, "form", "get").mockReturnValue(
+      document.createElement("form"),
+    );
+    const click = vi.spyOn(button, "click");
+    expect((await submitCase(request)).success).toBe(false);
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("ignores buttons outside the case form", async () => {
+    const button = document.getElementById("submitButton");
+    document.body.prepend(button);
+    const click = vi.spyOn(button, "click");
+    expect((await submitCase(request)).success).toBe(false);
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["dateInput", "value", "01/01/2001"],
+    ["dateInput", "disabled", true],
+    ["1256330", "checked", false],
+    ["156641", "checked", true],
+    ["Attendings", "value", "100"],
+  ])("rechecks %s.%s after filling", async (id, key, value) => {
+    const click = vi.spyOn(document.getElementById("submitButton"), "click");
+    document.getElementById(id)[key] = value;
+    expect((await submitCase(request)).success).toBe(false);
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the catheter before submitting a line with blank anesthesia", async () => {
+    const line = prepareSubmission({
+      isStandaloneLine: true,
+      anesthesia: "",
+      asa: "2",
+      vascularAccess: "PA Catheter",
+    });
+    expect(checked("156700")).toBe(true);
+    document.getElementById("156700").checked = false;
+    const click = vi.spyOn(document.getElementById("submitButton"), "click");
+    const outcome = await submitCase(line);
+    expect(outcome.errors[0]).toContain("PA Catheter");
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("rejects a changed case ID before clicking Submit", async () => {
+    const click = vi.spyOn(document.getElementById("submitButton"), "click");
+    document.getElementById("caseIdInput").value = "B";
+    const result = await submitCase(request);
+    expect(result.success).toBe(false);
+    expect(result.errors[0]).toContain("case ID");
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("clicks Submit once and never reports success itself", async () => {
+    const click = vi.spyOn(document.getElementById("submitButton"), "click");
+    const promise = submitCase(request);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(submitOutcome("A")).toEqual({ pending: true });
+    expect(fillCase({ caseId: "B" }).errors[0]).toContain("already sent");
+    expect((await submitCase(request)).errors[0]).toContain("already sent");
+    await vi.runAllTimersAsync();
+    expect(await promise).toMatchObject({ success: false, unconfirmed: true });
+    expect(click).toHaveBeenCalledTimes(1);
   });
 
   it("returns error when no submit button found", async () => {
     document.getElementById("submitButton").remove();
-    const result = await submitCase();
+    const result = await submitCase(request);
     expect(result.success).toBe(false);
     expect(result.errors[0]).toContain("Submit button not found");
   });
 
-  it("keeps a clicked submission uncertain when stale validation errors remain", async () => {
-    document.getElementById("clienterrors").innerHTML =
-      '<span class="field-validation-error">Date is required</span>';
-    // We need to simulate visible offsetParent — attach a second element
-    // whose offsetParent is not null for happy-dom
-    const err = document.querySelector(".field-validation-error");
-    err.textContent = "Date is required";
-    Object.defineProperty(err, "offsetParent", { value: document.body });
-
-    const promise = submitCase();
-    await vi.runAllTimersAsync();
-    const result = await promise;
+  it("does not count a click on a disabled button", async () => {
+    document.getElementById("submitButton").disabled = true;
+    const result = await submitCase(request);
     expect(result).toEqual({
       success: false,
-      attempted: true,
-      uncertain: true,
-      errors: ["Date is required"],
+      errors: ["The ACGME Submit button is not available."],
     });
+  });
+
+  it("returns errors the page shows after the click and allows another try", async () => {
+    const message = "At least 1 selection is required.";
+    document.getElementById("submitButton").addEventListener("click", () =>
+      setTimeout(() => {
+        document.getElementById("clienterrors").innerHTML =
+          `<div class="alert alert-danger">${message}</div>`;
+      }, 100),
+    );
+    const promise = submitCase(request);
+    await vi.runAllTimersAsync();
+    expect(await promise).toEqual({ success: false, errors: [message] });
+    expect(
+      fillCase({ caseId: "A", date: "1/15/2024", anesthesia: "GA" }).success,
+    ).toBe(true);
+  });
+
+  it("does not blame a new submit for errors left from the last one", async () => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<span class="field-validation-error">Old error</span>
+       <div class="validation-summary-errors"><ul><li>Old error</li></ul></div>`,
+    );
+    const promise = submitCase(request);
+    await vi.runAllTimersAsync();
+    expect((await promise).unconfirmed).toBe(true);
+    expect(
+      document.querySelector(".validation-summary-errors ul"),
+    ).not.toBeNull();
   });
 
   it("finds button via fallback selectors", async () => {
     document.getElementById("submitButton").removeAttribute("id");
     const btn = document.querySelector('button[type="submit"]');
     const clickSpy = vi.spyOn(btn, "click");
-    const promise = submitCase();
+    const promise = submitCase(request);
     await vi.runAllTimersAsync();
     await promise;
     expect(clickSpy).toHaveBeenCalled();
+  });
+});
+
+describe("submitOutcome", () => {
+  const show = (caseId, alert = "") => {
+    buildFormDOM();
+    document.getElementById("caseIdInput").value = caseId;
+    document.body.insertAdjacentHTML("beforeend", alert);
+    return submitOutcome("A");
+  };
+  const danger = '<div class="alert alert-danger">Refused</div>';
+
+  it("trusts the ACGME success banner", () => {
+    expect(show("", '<div class="alert alert-success">Saved</div>')).toEqual({
+      success: true,
+    });
+  });
+
+  it("reports the errors of a refused case", () => {
+    expect(show("A", danger)).toEqual({ success: false, errors: ["Refused"] });
+  });
+
+  const saved =
+    '<div class="alert alert-success">Case saved successfully.</div>';
+  it("accepts a visible case save confirmation", () => {
+    expect(show("", saved)).toEqual({ success: true });
+  });
+
+  it("ignores a hidden success alert when a case was refused", () => {
+    expect(
+      show("A", `<div class="alert-success" hidden>Saved</div>${danger}`),
+    ).toEqual({ success: false, errors: ["Refused"] });
+  });
+
+  it.each([
+    ["a blank form", "", ""],
+    ["a different ID", "B", ""],
+    ["another case's success", "B", saved],
+    ["a contradictory result", "A", saved + danger],
+    [
+      "a hidden message",
+      "",
+      '<div class="alert-success" style="display:none">Saved</div>',
+    ],
+    [
+      "an unrelated success",
+      "",
+      '<div class="alert-success">Settings saved</div>',
+    ],
+    ["an empty message", "", '<div class="alert-success"></div>'],
+    ["a hidden parent", "", `<div style="visibility:hidden">${saved}</div>`],
+    ["a transparent message", "", `<div style="opacity:0">${saved}</div>`],
+    ["an unrelated action", "", '<div class="alert-success">Added</div>'],
+    ["the same case without a message", "A", ""],
+    ["a new form with an error", "", danger],
+  ])("leaves %s unconfirmed", (_name, caseId, alert) => {
+    expect(show(caseId, alert)).toMatchObject({
+      success: false,
+      unconfirmed: true,
+    });
+  });
+
+  it("does not accept an edit page's save confirmation", () => {
+    buildFormDOM();
+    history.replaceState({}, "", "/ads/CaseLogs/CaseEntry/Edit/123");
+    document.body.insertAdjacentHTML("beforeend", saved);
+    expect(submitOutcome("A").unconfirmed).toBe(true);
+  });
+
+  it("leaves a page without the case form unconfirmed", () => {
+    document.body.innerHTML = "<h1>Sign in</h1>";
+    expect(submitOutcome("A").unconfirmed).toBe(true);
   });
 });
 
@@ -1366,8 +1634,8 @@ describe("chrome.runtime.onMessage listener", () => {
   it("handles fillCase action and calls sendResponse with result", () => {
     const sendResponse = vi.fn();
     const caseData = {
-      caseId: "",
-      date: "",
+      caseId: "A",
+      date: "1/15/2024",
       attending: "",
       ageCategory: "",
       comments: "",
@@ -1380,8 +1648,6 @@ describe("chrome.runtime.onMessage listener", () => {
       monitoring: "",
       institution: "",
       defaultAttending: "",
-      cardiacAutoFill: false,
-      auto5EPathology: false,
       showWarnings: false,
     };
     const keepOpen = handleMessage(
@@ -1392,7 +1658,7 @@ describe("chrome.runtime.onMessage listener", () => {
     expect(keepOpen).toBe(true);
     expect(sendResponse).toHaveBeenCalledWith({
       success: true,
-      result: expect.objectContaining({ success: false }),
+      result: expect.objectContaining({ success: true }),
     });
   });
 
@@ -1400,7 +1666,6 @@ describe("chrome.runtime.onMessage listener", () => {
     const sendResponse = vi.fn();
     // Pass undefined as data to trigger an error inside fillCase
     handleMessage({ action: "fillCase", data: undefined }, {}, sendResponse);
-    // fillCase will throw since it calls uncheckAllProcedures on null data
     expect(sendResponse).toHaveBeenCalledWith(
       expect.objectContaining({ success: false }),
     );
@@ -1409,10 +1674,36 @@ describe("chrome.runtime.onMessage listener", () => {
   it("handles submitCase action asynchronously", async () => {
     vi.useFakeTimers();
     const sendResponse = vi.fn();
-    handleMessage({ action: "submitCase" }, {}, sendResponse);
+    handleMessage(
+      { action: "submitCase", ...prepareSubmission() },
+      {},
+      sendResponse,
+    );
     await vi.runAllTimersAsync();
     expect(sendResponse).toHaveBeenCalled();
     vi.useRealTimers();
+  });
+
+  it.each([
+    { caseId: "B", anesthesia: "GA" },
+    { date: "1/16/2024" },
+    { fillId: undefined },
+    { caseId: "A", anesthesia: "CSE" },
+  ])("checks the case the popup names before submitting: %o", async (sent) => {
+    const request = prepareSubmission();
+    const click = vi.spyOn(document.getElementById("submitButton"), "click");
+    const sendResponse = vi.fn();
+    handleMessage(
+      { action: "submitCase", ...request, ...sent },
+      {},
+      sendResponse,
+    );
+    await vi.waitFor(() =>
+      expect(sendResponse).toHaveBeenCalledWith(
+        expect.objectContaining({ success: false }),
+      ),
+    );
+    expect(click).not.toHaveBeenCalled();
   });
 
   it("handles getAttendingOptions action", () => {
@@ -1442,10 +1733,14 @@ describe("chrome.runtime.onMessage listener", () => {
       throw new Error("click failed");
     };
     const sendResponse = vi.fn();
-    handleMessage({ action: "submitCase" }, {}, sendResponse);
+    handleMessage(
+      { action: "submitCase", ...prepareSubmission() },
+      {},
+      sendResponse,
+    );
     await vi.runAllTimersAsync();
     expect(sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: false }),
+      expect.objectContaining({ success: false, unconfirmed: true }),
     );
     vi.useRealTimers();
   });
@@ -1463,97 +1758,5 @@ describe("chrome.runtime.onMessage listener", () => {
     expect(sendResponse).toHaveBeenCalledWith(
       expect.objectContaining({ success: false }),
     );
-  });
-});
-
-describe("page readiness", () => {
-  it("refuses an edit URL even if its form still has a creation action", async () => {
-    buildFormDOM();
-    history.replaceState({}, "", "/ads/CaseLogs/CaseEntry/Edit/123");
-    document.getElementById("caseIdInput").value = "EXISTING";
-    expect(fillCase({ caseId: "REPLACEMENT" }).success).toBe(false);
-    expect(document.getElementById("caseIdInput").value).toBe("EXISTING");
-    expect((await submitCase()).attempted).toBe(false);
-  });
-
-  it.each([
-    ["/ads/CaseLogs/CaseEntry/Update/123", "post"],
-    ["https://example.org/ads/CaseLogs/CaseEntry/Insert", "post"],
-    ["/ads/CaseLogs/CaseEntry/Insert", "get"],
-  ])(
-    "does not modify or submit a non-creation form (%s, %s)",
-    async (action, method) => {
-      buildFormDOM();
-      const form = document.querySelector("form");
-      form.setAttribute("action", action);
-      form.method = method;
-      document.getElementById("caseIdInput").value = "EXISTING";
-      document.getElementById("Comments").value = "Keep existing data";
-      document.getElementById("156632").checked = true;
-      const callback = vi.fn();
-      handleMessage({ action: "getPageState" }, {}, callback);
-      expect(callback).toHaveBeenCalledWith(
-        expect.objectContaining({ ready: false, blocked: true }),
-      );
-      handleMessage(
-        { action: "fillCase", data: { caseId: "REPLACEMENT" } },
-        {},
-        callback,
-      );
-      expect(callback).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          result: expect.objectContaining({ success: false }),
-        }),
-      );
-      const click = vi.spyOn(document.getElementById("submitButton"), "click");
-      expect(await submitCase()).toMatchObject({
-        success: false,
-        attempted: false,
-      });
-      expect(click).not.toHaveBeenCalled();
-      expect(document.getElementById("caseIdInput").value).toBe("EXISTING");
-      expect(document.getElementById("Comments").value).toBe(
-        "Keep existing data",
-      );
-      expect(checked("156632")).toBe(true);
-    },
-  );
-
-  it("checks the form again when it changes after a readiness response", async () => {
-    buildFormDOM();
-    const callback = vi.fn();
-    handleMessage({ action: "getPageState" }, {}, callback);
-    expect(callback).toHaveBeenLastCalledWith({ success: true, ready: true });
-    document.querySelector("form").action =
-      "/ads/CaseLogs/CaseEntry/Update/123";
-    const result = fillCase({ caseId: "REPLACEMENT" });
-    expect(result.success).toBe(false);
-    expect(document.getElementById("caseIdInput").value).toBe("");
-    expect((await submitCase()).attempted).toBe(false);
-  });
-
-  it("accepts a creation form shown again after server validation", () => {
-    buildFormDOM();
-    history.replaceState({}, "", "/ads/CaseLogs/CaseEntry/Insert");
-    const callback = vi.fn();
-    handleMessage({ action: "getPageState" }, {}, callback);
-    expect(callback).toHaveBeenLastCalledWith({ success: true, ready: true });
-    history.replaceState({}, "", "/");
-  });
-
-  it("waits for an enabled entry form and submit button without changing values", () => {
-    buildFormDOM();
-    const callback = vi.fn();
-    const caseId = document.getElementById("caseIdInput");
-    caseId.value = "UNCHANGED";
-    handleMessage({ action: "getPageState" }, {}, callback);
-    expect(callback).toHaveBeenLastCalledWith({ success: true, ready: true });
-    document.getElementById("submitButton").disabled = true;
-    handleMessage({ action: "getPageState" }, {}, callback);
-    expect(callback).toHaveBeenLastCalledWith({ success: true, ready: false });
-    expect(caseId.value).toBe("UNCHANGED");
-    document.body.innerHTML = "";
-    handleMessage({ action: "getPageState" }, {}, callback);
-    expect(callback).toHaveBeenLastCalledWith({ success: true, ready: false });
   });
 });
