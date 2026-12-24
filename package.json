@@ -1,6 +1,6 @@
 {
   "name": "acgme-case-submitter",
-  "version": "1.5.4",
+  "version": "1.6.0",
   "description": "Chrome extension to auto-fill ACGME case entry forms",
   "license": "Apache-2.0",
   "author": "Razvan Azamfirei",

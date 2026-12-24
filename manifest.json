@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "116",
   "name": "ACGME Case Submitter",
-  "version": "1.5.4",
+  "version": "1.6.0",
   "description": "Auto-fill ACGME case entry forms from standardized case logs.",
   "permissions": ["storage"],
   "host_permissions": ["https://apps.acgme.org/ads/CaseLogs/CaseEntry/*"],

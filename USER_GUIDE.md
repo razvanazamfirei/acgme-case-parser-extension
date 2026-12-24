@@ -1,6 +1,6 @@
 # ACGME Case Submitter User Guide
 
-Version: `1.5.4`
+Version: `1.6.0`
 
 ## 1. What this extension does
 
