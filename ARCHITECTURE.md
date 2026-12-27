@@ -44,7 +44,7 @@ Content script performs DOM mapping/filling on ACGME pages.
 6. `content.js` verifies the form and returns a unique ID for a successful fill
 7. For Submit, the popup persists Review, rechecks the row and sends the fill ID
 8. The content script rechecks the form, clicks Submit and reports validation errors
-9. After navigation the popup asks the new page for the save outcome and persists it
+9. After navigation the popup checks the new form for a rejection and records the result
 
 ## Runtime Interface
 
@@ -64,7 +64,8 @@ For strict parser-input and messaging contracts, see:
 ## Reliability Rules
 
 - Only the latest verified fill on the same new-case form can submit.
-- A visible save confirmation is required to mark a case Submitted. An uncertain
-  result leaves it in Review and pauses Beast Mode.
+- A return to the entry form without a rejection counts as Submitted. Beast
+  Mode continues without waiting for a success message. An interrupted
+  submission stays in Review to prevent an automatic retry.
 - An omitted optional field can generate a warning. A requested selection that
   cannot be applied blocks submission.

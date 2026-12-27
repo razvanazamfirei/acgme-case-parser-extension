@@ -141,11 +141,13 @@ the last name are ignored. An initial can match a full given name. Different
 full first or middle names do not match. A blank or ambiguous name, or one
 with no match, uses your default attending or `FACULTY, FACULTY`.
 
-The extension marks a case `Submitted` only when the next ACGME page visibly
-confirms the save. A blank form alone, another case ID or conflicting messages
-leave the case in `Review`. Check your ACGME case list, then press
-`Skip` if the case is there or `Submit` if it is missing. Clear `Pending only` to
-see these cases under `Jump to`.
+`Submitted` means the extension sent the case and ACGME returned to the
+entry form without reporting a rejection. The extension does not verify that
+ACGME saved the record.
+
+An interrupted submission stays in `Review` to prevent a duplicate. Clear
+`Pending only` to find those rows under `Jump to`. Check your ACGME case list
+and press `Skip` if the case is there or `Submit` if it is missing.
 
 For a documented combined spinal-epidural, select `CSE (Spinal + Epidural)`.
 The extension checks Spinal and Epidural on the same case and leaves the
@@ -165,11 +167,11 @@ Use `START BEAST MODE` to auto-process all pending cases.
 
 Behavior:
 
-- Works through pending cases automatically
+- Moves to the next pending case even when ACGME shows no success message.
 - If ACGME rejects a case, correct it and press `CONTINUE BEAST MODE` to retry.
-- If the case is marked `Review`, check **Last 5 Cases** in ACGME.
-  `CONTINUE BEAST MODE` moves on without resending that case.
-  Use `Submit` only if the case is missing.
+- If the entry form becomes unavailable or another case appears, Beast Mode
+  pauses. Return to a new case form and press `CONTINUE BEAST MODE` to move
+  on without resending the interrupted case.
 - Lists attending matches, a blank age and values that were not entered when the
   run ends.
 - Stop cancels cases that are still waiting to submit. A submission already

@@ -23,7 +23,7 @@
     {
       "matches": ["https://apps.acgme.org/ads/CaseLogs/CaseEntry/*"],
       "js": ["src/content/content.js"],
-      "run_at": "document_end"
+      "run_at": "document_idle"
     }
   ],
   "content_security_policy": {

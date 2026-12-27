@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- Beast Mode and Submit now catch save messages that appear late or disappear
-  before the popup checks. The extension still leaves unconfirmed cases in
-  Review and never resends them automatically.
+- Beast Mode and Submit count the case as Submitted when ACGME returns to the
+  entry form without a rejection. Beast Mode continues automatically even if
+  ACGME never displays a success banner. Interrupted submissions stay in Review
+  to prevent duplicate entries.
 
 ## 1.6.0 - 2026-12-23
 

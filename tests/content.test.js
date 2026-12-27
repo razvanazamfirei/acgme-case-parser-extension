@@ -11,7 +11,6 @@ if (!contentTestApi) {
 }
 
 const {
-  captureSaveBanner,
   checkProcedure,
   checkRadioProcedure,
   fillCase,
@@ -1486,7 +1485,7 @@ describe("submitCase", () => {
     expect(fillCase({ caseId: "B" }).errors[0]).toContain("already sent");
     expect((await submitCase(request)).errors[0]).toContain("already sent");
     await vi.runAllTimersAsync();
-    expect(await promise).toMatchObject({ success: false, unconfirmed: true });
+    expect(await promise).toMatchObject({ success: false, interrupted: true });
     expect(click).toHaveBeenCalledTimes(1);
   });
 
@@ -1530,7 +1529,7 @@ describe("submitCase", () => {
     );
     const promise = submitCase(request);
     await vi.runAllTimersAsync();
-    expect((await promise).unconfirmed).toBe(true);
+    expect((await promise).interrupted).toBe(true);
     expect(
       document.querySelector(".validation-summary-errors ul"),
     ).not.toBeNull();
@@ -1555,123 +1554,49 @@ describe("submitOutcome", () => {
     return submitOutcome("A");
   };
   const danger = '<div class="alert alert-danger">Refused</div>';
-
-  it("trusts the ACGME success banner", () => {
-    expect(show("", '<div class="alert alert-success">Saved</div>')).toEqual({
-      success: true,
-    });
-  });
-
-  it("reports the errors of a refused case", () => {
-    expect(show("A", danger)).toEqual({ success: false, errors: ["Refused"] });
-  });
-
-  const saved =
-    '<div class="alert alert-success">Case saved successfully.</div>';
-  it.each([
-    "Case saved successfully.",
-    "×  Case saved successfully.",
-    "<strong>Success!</strong><br>Your case was saved.",
-    "Case\n  has been saved successfully!",
-  ])("accepts a visible case save confirmation: %s", (message) => {
-    expect(show("", `<div class="alert-success">${message}</div>`)).toEqual({
-      success: true,
-    });
-  });
-
-  it("checks the same page again when the save banner arrives late", () => {
-    expect(show("")).toEqual({ pending: true });
-    document.body.insertAdjacentHTML("beforeend", saved);
-    expect(submitOutcome("A")).toEqual({ success: true });
-  });
-
-  function dismissBanner(alert = saved) {
-    show("", alert);
-    captureSaveBanner();
-    document.querySelector(".alert-success").hidden = true;
-  }
-
-  it("remembers a visible confirmation dismissed before the first poll", () => {
-    dismissBanner();
-    expect(submitOutcome("A")).toEqual({ success: true });
-  });
-
-  it("does not cache an initially hidden or conflicting banner", () => {
-    dismissBanner('<div class="alert-success" hidden>Saved</div>');
-    expect(submitOutcome("A")).toEqual({ pending: true });
-    dismissBanner(saved + danger);
-    document.querySelector(".alert-danger").remove();
-    expect(submitOutcome("A")).toEqual({ pending: true });
-  });
-
-  it("still checks for errors after the banner disappears", () => {
-    dismissBanner();
-    document.body.insertAdjacentHTML("beforeend", danger);
-    expect(submitOutcome("A").unconfirmed).toBe(true);
-  });
-
-  it("does not reuse a confirmation after navigation, form replacement or a new fill", () => {
-    dismissBanner();
-    window.dispatchEvent(new Event("pagehide"));
-    expect(submitOutcome("A")).toEqual({ pending: true });
-    dismissBanner();
-    buildFormDOM();
-    expect(submitOutcome("A")).toEqual({ pending: true });
-    dismissBanner();
-    prepareSubmission();
-    document.getElementById("caseIdInput").value = "";
-    expect(submitOutcome("A")).toEqual({ pending: true });
-  });
-
-  it("ignores a hidden success alert when a case was refused", () => {
-    expect(
-      show("A", `<div class="alert-success" hidden>Saved</div>${danger}`),
-    ).toEqual({ success: false, errors: ["Refused"] });
-  });
+  const saved = '<div class="alert-success">Case saved successfully.</div>';
 
   it.each([
-    ["a blank form", "", ""],
+    ["a fresh form", "", ""],
+    ["the same case", "A", ""],
+    ["a visible banner", "", saved],
+    ["a hidden banner", "", '<div class="alert-success" hidden>Saved</div>'],
     [
-      "a hidden message",
-      "",
-      '<div class="alert-success" style="display:none">Saved</div>',
-    ],
-    [
-      "an unrelated success",
+      "an unrelated message",
       "",
       '<div class="alert-success">Settings saved</div>',
     ],
-    ["an empty message", "", '<div class="alert-success"></div>'],
-    ["a hidden parent", "", `<div style="visibility:hidden">${saved}</div>`],
-    ["a transparent message", "", `<div style="opacity:0">${saved}</div>`],
-    ["an unrelated action", "", '<div class="alert-success">Added</div>'],
-    [
-      "a template",
-      "",
-      '<div class="alert-success">Success! Template saved.</div>',
-    ],
-    [
-      "a partial failure",
-      "",
-      '<div class="alert-success">Case saved with errors</div>',
-    ],
-    ["the same case without a message", "A", ""],
+    ["hidden errors", "A", `<div hidden>${danger}</div>`],
   ])(
-    "keeps waiting on %s without confirming the save",
+    "counts a submission on %s without waiting for confirmation",
     (_name, caseId, alert) => {
-      expect(show(caseId, alert)).toEqual({ pending: true });
+      expect(show(caseId, alert)).toEqual({ success: true });
     },
   );
 
-  it.each([
-    ["a different ID", "B", ""],
-    ["another case's success", "B", saved],
-    ["a contradictory result", "A", saved + danger],
-    ["a new form with an error", "", danger],
-  ])("leaves %s unconfirmed", (_name, caseId, alert) => {
-    expect(show(caseId, alert)).toMatchObject({
+  it("reports a refusal for the submitted case even with a success banner", () => {
+    expect(show("A", danger + saved)).toEqual({
       success: false,
-      unconfirmed: true,
+      errors: ["Refused"],
+    });
+  });
+
+  it("reports a field validation error even if ACGME cleared the case ID", () => {
+    expect(
+      show("", '<span class="field-validation-error">Date required</span>'),
+    ).toEqual({ success: false, errors: ["Date required"] });
+  });
+
+  it("ignores unrelated site alerts on a fresh form", () => {
+    expect(
+      show("", '<div class="alert-danger">Site maintenance tonight</div>'),
+    ).toEqual({ success: true });
+  });
+
+  it("stops on a different case without offering an automatic retry", () => {
+    expect(show("B", saved)).toMatchObject({
+      success: false,
+      interrupted: true,
     });
   });
 
@@ -1679,12 +1604,12 @@ describe("submitOutcome", () => {
     buildFormDOM();
     history.replaceState({}, "", "/ads/CaseLogs/CaseEntry/Edit/123");
     document.body.insertAdjacentHTML("beforeend", saved);
-    expect(submitOutcome("A").unconfirmed).toBe(true);
+    expect(submitOutcome("A").interrupted).toBe(true);
   });
 
   it("leaves a page without the case form unconfirmed", () => {
     document.body.innerHTML = "<h1>Sign in</h1>";
-    expect(submitOutcome("A").unconfirmed).toBe(true);
+    expect(submitOutcome("A").interrupted).toBe(true);
   });
 });
 
@@ -1810,7 +1735,7 @@ describe("chrome.runtime.onMessage listener", () => {
     );
     await vi.runAllTimersAsync();
     expect(sendResponse).toHaveBeenCalledWith(
-      expect.objectContaining({ success: false, unconfirmed: true }),
+      expect.objectContaining({ success: false, interrupted: true }),
     );
     vi.useRealTimers();
   });

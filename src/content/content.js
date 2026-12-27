@@ -474,7 +474,6 @@ function verifyFill({ form, caseId, date, codes, values }) {
 }
 
 function fillCase(caseData) {
-  confirmedField = null;
   lastFill = null;
   const result = { success: false, filled: [], warnings: [], errors: [] };
   const fail = (error) => {
@@ -665,7 +664,6 @@ function tokens(value) {
 
 const FORM_ERRORS =
   ".field-validation-error, .validation-summary-errors, #clienterrors .alert-danger";
-const SAVE_ERRORS = `${FORM_ERRORS}, .alert-danger`;
 
 function visibleMessages(selector) {
   const messages = new Set();
@@ -675,7 +673,7 @@ function visibleMessages(selector) {
       !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
     )
       continue;
-    // biome-ignore lint/performance/useDomNodeTextContent: Hidden child text must not confirm a save.
+    // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden validation text.
     const text = el.innerText.trim();
     if (text) messages.add(text);
   }
@@ -747,63 +745,31 @@ async function submitCase({ fillId, caseId, date, anesthesia }) {
 
   return {
     success: false,
-    unconfirmed: true,
+    interrupted: true,
     errors: ["ACGME did not respond within a minute."],
   };
 }
 
-function isSaveConfirmation(text) {
-  // A dismiss button and a separate heading can be part of the rendered text.
-  const message = text
-    .replace(/\s+/g, " ")
-    .replace(/^×\s*|\s*×$/g, "")
-    .replace(/^success[!:.]\s*/i, "");
-  return (
-    /^(?:successfully )?saved(?: successfully)?[.!]?$/i.test(message) ||
-    /^(?:the |your )?case(?: log| entry)? (?:has been |was )?(?:successfully )?(?:saved|created|added|submitted|inserted|recorded)(?: successfully)?[.!]?$/i.test(
-      message,
-    )
-  );
-}
-
-function hasSaveBanner() {
-  return visibleMessages(".alert-success").some(isSaveConfirmation);
-}
-
-// ACGME hides its banner after three seconds. At document_end, remember a
-// visible confirmation only for the fresh, empty field on this page.
-let confirmedField = null;
-function captureSaveBanner() {
-  if (!hasSaveBanner() || visibleMessages(SAVE_ERRORS).length) return;
-  const field = newCaseIdField();
-  if (field && !field.value) confirmedField = field;
-}
-
-captureSaveBanner();
-window.addEventListener("pagehide", () => {
-  confirmedField = null;
-});
-
-// The page that follows a submit reports what happened to the case.
+// ACGME navigates after taking the form. Check the returned page for a
+// rejection. A success banner is optional and can disappear before we arrive.
 function submitOutcome(caseId) {
   if (caseSent) return { pending: true };
-  const errors = visibleMessages(SAVE_ERRORS);
   const field = newCaseIdField();
-  const confirmed =
-    hasSaveBanner() || (field === confirmedField && field?.value === "");
-  if (errors.length && !confirmed && field?.value === caseId)
-    return { success: false, errors };
-  // The form can be ready before the banner. Let the popup keep polling.
-  if (!errors.length && field && (!field.value || field.value === caseId))
-    return confirmed ? { success: true } : { pending: true };
+  if (!field || (field.value && field.value !== caseId)) {
+    return {
+      success: false,
+      interrupted: true,
+      errors: ["ACGME did not return to the expected case form."],
+    };
+  }
 
-  return {
-    success: false,
-    unconfirmed: true,
-    errors: errors.length
-      ? errors
-      : ["The page does not match the submitted case."],
-  };
+  // A site-wide alert on a fresh form may be unrelated to this submission.
+  const errors = visibleMessages(
+    field.value === caseId
+      ? `${FORM_ERRORS}, .alert-danger`
+      : `${FORM_ERRORS}, form .alert-danger`,
+  );
+  return errors.length ? { success: false, errors } : { success: true };
 }
 
 if (import.meta.env.MODE === "test") {
@@ -817,13 +783,11 @@ if (import.meta.env.MODE === "test") {
     findAttendingId,
     getAttendingOptions,
     fillCase,
-    captureSaveBanner,
     submitCase,
     submitOutcome,
     getVisibleErrors,
     handleMessage,
     resetCaseSentForTests: () => {
-      confirmedField = null;
       caseSent = false;
       lastFill = null;
     },
@@ -851,7 +815,7 @@ function handleMessage(message, _sender, sendResponse) {
         console.error("Error submitting case:", error);
         sendResponse({
           success: false,
-          unconfirmed: caseSent,
+          interrupted: caseSent,
           errors: [error.message],
         });
       });
