@@ -294,7 +294,7 @@ const BeastMode = {
           const errors = result?.errors?.join("; ") || "Check the ACGME form.";
           this.pause(
             result?.unconfirmed
-              ? `ACGME may not have saved case ${i + 1}/${totalCases}: ${errors} Check your ACGME case list. CONTINUE goes to the next case. Submit sends this one again.`
+              ? `Case ${i + 1}/${totalCases} is marked Review. ${errors} Check Last 5 Cases in ACGME. CONTINUE moves on. Use Submit only if the case is missing.`
               : `Case ${i + 1}/${totalCases} failed to submit: ${errors} Click CONTINUE to retry or STOP to end.`,
           );
           await this.waitForResume();

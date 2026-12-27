@@ -545,6 +545,8 @@ it("pauses on an unconfirmed save, goes on without resending, and lists it at th
   await vi.advanceTimersByTimeAsync(10_000);
   expect(BeastMode.isPaused).toBe(true);
   expect(status()).toContain("No answer.");
+  expect(status()).toContain("Check Last 5 Cases");
+  expect(status()).toContain("Use Submit only if the case is missing");
   expect(State.getCaseStatus(0)).toBe("review");
   answer = { success: true };
   byId("beastModeBtn").click();

@@ -19,21 +19,23 @@ function send(tabId, message) {
   });
 }
 
-// ACGME loads another page after it accepts a submit. Ask that page whether the
-// case was saved, and give up once the tab has stopped loading without answering.
+// The new form can answer before ACGME displays its result. Keep checking
+// for three seconds after loading, with one final check at the deadline.
 async function submitOutcome(tabId, caseId) {
   let quiet = 0;
-  for (let waited = 0; waited < 60000 && quiet < 3000; waited += 250) {
+  for (let waited = 0; ; waited += 250) {
     const { response } = await send(tabId, { action: "submitOutcome", caseId });
     if (response && !response.pending) return response;
+    if (quiet >= 3000 || waited >= 60000) break;
     const tab = await chrome.tabs.get(tabId).catch(() => null);
-    quiet = tab?.status === "loading" ? 0 : quiet + 250;
+    if (!tab) break;
+    quiet = tab.status === "loading" ? 0 : quiet + 250;
     await wait(250);
   }
   return {
     success: false,
     unconfirmed: true,
-    errors: ["ACGME did not show whether it saved the case."],
+    errors: ["ACGME did not confirm the save."],
   };
 }
 

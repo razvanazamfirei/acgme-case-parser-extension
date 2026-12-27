@@ -321,6 +321,27 @@ describe("ACGMEForm", () => {
       );
     });
 
+    it("accepts a late confirmation on a loaded tab without resubmitting", async () => {
+      let polls = 0;
+      const result = await submitThen(() =>
+        ++polls < 13 ? { pending: true } : { success: true },
+      );
+      expect(result.submitted).toBe(true);
+      expect(State.getCaseStatus(0)).toBe("submitted");
+      expect(
+        chrome.tabs.sendMessage.mock.calls.filter(
+          ([, msg]) => msg.action === "submitCase",
+        ),
+      ).toHaveLength(1);
+    });
+
+    it("leaves a persistently blank form in Review after the grace period", async () => {
+      const result = await submitThen(() => ({ pending: true }));
+      expect(result).toMatchObject({ submitted: false, unconfirmed: true });
+      expect(asked()).toHaveLength(13);
+      expect(State.getCaseStatus(0)).toBe("review");
+    });
+
     it("marks a case for review when the tab is closed", async () => {
       const result = await submitThen(() => undefined, {
         tab: async () => {

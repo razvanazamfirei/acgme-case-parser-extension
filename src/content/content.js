@@ -413,16 +413,17 @@ function isInsertAction(action) {
   }
 }
 
-function newCaseForm() {
+function newCaseIdField() {
   if (!/^\/ads\/CaseLogs\/CaseEntry\/(New|Insert)\/?$/i.test(location.pathname))
     return null;
-  const form = document.getElementById(getFieldId("caseId"))?.form;
+  const field = document.getElementById(getFieldId("caseId"));
+  const form = field?.form;
   if (
     form?.method.toLowerCase() !== "post" ||
     !isInsertAction(form.getAttribute("action"))
   )
     return null;
-  return form;
+  return field;
 }
 
 function sameDay(a, b) {
@@ -473,6 +474,7 @@ function verifyFill({ form, caseId, date, codes, values }) {
 }
 
 function fillCase(caseData) {
+  confirmedField = null;
   lastFill = null;
   const result = { success: false, filled: [], warnings: [], errors: [] };
   const fail = (error) => {
@@ -480,7 +482,7 @@ function fillCase(caseData) {
     return result;
   };
   if (caseSent) return fail(ALREADY_SENT);
-  const form = newCaseForm();
+  const form = newCaseIdField()?.form;
   if (!form) return fail(NEW_CASE_REQUIRED);
   const { caseId, date, anesthesia } = caseData;
   if (!caseId?.trim() || !formatCaseDate(date))
@@ -663,6 +665,7 @@ function tokens(value) {
 
 const FORM_ERRORS =
   ".field-validation-error, .validation-summary-errors, #clienterrors .alert-danger";
+const SAVE_ERRORS = `${FORM_ERRORS}, .alert-danger`;
 
 function visibleMessages(selector) {
   const messages = new Set();
@@ -686,7 +689,7 @@ function getVisibleErrors() {
 async function submitCase({ fillId, caseId, date, anesthesia }) {
   const refuse = (message) => ({ success: false, errors: [message] });
   if (caseSent) return refuse(ALREADY_SENT);
-  const form = newCaseForm();
+  const form = newCaseIdField()?.form;
   if (!form) return refuse(NEW_CASE_REQUIRED);
   if (
     !lastFill ||
@@ -749,34 +752,57 @@ async function submitCase({ fillId, caseId, date, anesthesia }) {
   };
 }
 
+function isSaveConfirmation(text) {
+  // A dismiss button and a separate heading can be part of the rendered text.
+  const message = text
+    .replace(/\s+/g, " ")
+    .replace(/^×\s*|\s*×$/g, "")
+    .replace(/^success[!:.]\s*/i, "");
+  return (
+    /^(?:successfully )?saved(?: successfully)?[.!]?$/i.test(message) ||
+    /^(?:the |your )?case(?: log| entry)? (?:has been |was )?(?:successfully )?(?:saved|created|added|submitted|inserted|recorded)(?: successfully)?[.!]?$/i.test(
+      message,
+    )
+  );
+}
+
+function hasSaveBanner() {
+  return visibleMessages(".alert-success").some(isSaveConfirmation);
+}
+
+// ACGME hides its banner after three seconds. At document_end, remember a
+// visible confirmation only for the fresh, empty field on this page.
+let confirmedField = null;
+function captureSaveBanner() {
+  if (!hasSaveBanner() || visibleMessages(SAVE_ERRORS).length) return;
+  const field = newCaseIdField();
+  if (field && !field.value) confirmedField = field;
+}
+
+captureSaveBanner();
+window.addEventListener("pagehide", () => {
+  confirmedField = null;
+});
+
 // The page that follows a submit reports what happened to the case.
 function submitOutcome(caseId) {
   if (caseSent) return { pending: true };
-  const errors = visibleMessages(`${FORM_ERRORS}, .alert-danger`);
-  const field = newCaseForm() && document.getElementById(getFieldId("caseId"));
-  const confirmed = visibleMessages(".alert-success").some(
-    (text) =>
-      /^(?:successfully )?saved(?: successfully)?[.!]?$/i.test(text) ||
-      /^(?:the |your )?case(?: log| entry)? (?:has been |was )?(?:successfully )?(?:saved|created|added|submitted|inserted|recorded)(?: successfully)?[.!]?$/i.test(
-        text,
-      ),
-  );
+  const errors = visibleMessages(SAVE_ERRORS);
+  const field = newCaseIdField();
+  const confirmed =
+    hasSaveBanner() || (field === confirmedField && field?.value === "");
   if (errors.length && !confirmed && field?.value === caseId)
     return { success: false, errors };
-  if (
-    !errors.length &&
-    confirmed &&
-    field &&
-    (!field.value || field.value === caseId)
-  )
-    return { success: true };
-  // Navigation, an empty form, or contradictory alerts cannot prove a save.
+  // The form can be ready before the banner. Let the popup keep polling.
+  if (!errors.length && field && (!field.value || field.value === caseId))
+    return confirmed ? { success: true } : { pending: true };
+
   return {
     success: false,
     unconfirmed: true,
     errors: errors.length
       ? errors
-      : ["ACGME did not show whether it saved the case."],
+      : ["The page does not match the submitted case."],
   };
 }
 
@@ -791,11 +817,13 @@ if (import.meta.env.MODE === "test") {
     findAttendingId,
     getAttendingOptions,
     fillCase,
+    captureSaveBanner,
     submitCase,
     submitOutcome,
     getVisibleErrors,
     handleMessage,
     resetCaseSentForTests: () => {
+      confirmedField = null;
       caseSent = false;
       lastFill = null;
     },

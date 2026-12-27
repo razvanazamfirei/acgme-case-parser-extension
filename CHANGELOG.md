@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Beast Mode and Submit now catch save messages that appear late or disappear
+  before the popup checks. The extension still leaves unconfirmed cases in
+  Review and never resends them automatically.
+
+## 1.6.0 - 2026-12-23
+
 - Combined spinal-epidural cases select Spinal and Epidural together. Cases
   imported as `GA; CSE` also retain GA. The extension checks these selections
   before submitting a case.

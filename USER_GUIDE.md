@@ -1,6 +1,6 @@
 # ACGME Case Submitter User Guide
 
-Version: `1.6.0`
+Version: `1.6.1`
 
 ## 1. What this extension does
 
@@ -166,8 +166,10 @@ Use `START BEAST MODE` to auto-process all pending cases.
 Behavior:
 
 - Works through pending cases automatically
-- Pauses only when a case cannot be submitted or ACGME does not confirm the save.
-  Correct the case and press `CONTINUE BEAST MODE`.
+- If ACGME rejects a case, correct it and press `CONTINUE BEAST MODE` to retry.
+- If the case is marked `Review`, check **Last 5 Cases** in ACGME.
+  `CONTINUE BEAST MODE` moves on without resending that case.
+  Use `Submit` only if the case is missing.
 - Lists attending matches, a blank age and values that were not entered when the
   run ends.
 - Stop cancels cases that are still waiting to submit. A submission already

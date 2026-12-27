@@ -325,16 +325,19 @@ the popup asks the next page for the outcome.
 { "action": "submitOutcome", "caseId": "CASE-001" }
 ```
 
-The popup polls for up to one minute, or three seconds after the tab stops
-loading. A timeout, a blank form alone, another case ID or conflicting messages
+The popup checks every 250 ms for up to one minute, or three seconds after the
+tab stops loading. The content script also checks at `document_end` in case
+ACGME hides the banner before the first poll. An early confirmation applies
+only to the same empty field and expires on fill or navigation. Each poll
+checks for visible errors. A timeout, another case ID or conflicting messages
 leave the row in Review and pause Beast Mode.
 
-| Page state                                                                                   | Response                                                       |
-| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| The submitted page is still open                                                             | `{ "pending": true }`                                          |
-| New-case form with a visible save confirmation, no visible errors and a blank or matching ID | `{ "success": true }`                                          |
-| The same ID with visible errors and no confirmation                                          | `{ "success": false, "errors": ["..."] }`                      |
-| Anything else                                                                                | `{ "success": false, "unconfirmed": true, "errors": ["..."] }` |
+| Page state                                                                                     | Response                                                       |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| The submitted page is still open or the new form is awaiting confirmation                      | `{ "pending": true }`                                          |
+| New-case form with an observed save confirmation, no visible errors and a blank or matching ID | `{ "success": true }`                                          |
+| The same ID with visible errors and no confirmation                                            | `{ "success": false, "errors": ["..."] }`                      |
+| Anything else                                                                                  | `{ "success": false, "unconfirmed": true, "errors": ["..."] }` |
 
 ### `getAttendingOptions`
 
