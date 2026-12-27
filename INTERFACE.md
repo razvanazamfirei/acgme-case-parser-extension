@@ -219,12 +219,12 @@ is final and `""` means none.
 
 Each row has one status:
 
-| Status      | Meaning                                              |
-| ----------- | ---------------------------------------------------- |
-| `pending`   | Not sent. Beast Mode submits only these rows.        |
-| `submitted` | ACGME accepted the case.                             |
-| `skipped`   | The user skipped the case.                           |
-| `review`    | Sent, but the popup does not know if ACGME saved it. |
+| Status      | Meaning                                                                 |
+| ----------- | ----------------------------------------------------------------------- |
+| `pending`   | Not sent. Beast Mode submits only these rows.                           |
+| `submitted` | The case was sent and the entry form returned without a rejection.      |
+| `skipped`   | The user skipped the case.                                              |
+| `review`    | Submission in progress or interrupted. Excluded from automatic retries. |
 
 The popup saves `review` before it sends a case and replaces it once the outcome
 is known.
@@ -316,7 +316,7 @@ before clicking. Date comparison allows zero padding.
 
 A rejected request or visible validation failure returns
 `{ "success": false, "errors": ["..."] }`. A timeout or exception after the
-click adds `"unconfirmed": true`. Navigation closes the message channel and
+click adds `"interrupted": true`. Navigation closes the message channel and
 the popup asks the next page for the outcome.
 
 ### `submitOutcome`
@@ -325,16 +325,21 @@ the popup asks the next page for the outcome.
 { "action": "submitOutcome", "caseId": "CASE-001" }
 ```
 
-The popup polls for up to one minute, or three seconds after the tab stops
-loading. A timeout, a blank form alone, another case ID or conflicting messages
-leave the row in Review and pause Beast Mode.
+The popup polls every 250 ms until the next page answers, up to one minute
+while loading or three seconds after loading. The extension checks for a
+rejection as soon as the entry form is available. It never waits for a success
+banner or verifies storage on the server.
 
-| Page state                                                                                   | Response                                                       |
-| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| The submitted page is still open                                                             | `{ "pending": true }`                                          |
-| New-case form with a visible save confirmation, no visible errors and a blank or matching ID | `{ "success": true }`                                          |
-| The same ID with visible errors and no confirmation                                          | `{ "success": false, "errors": ["..."] }`                      |
-| Anything else                                                                                | `{ "success": false, "unconfirmed": true, "errors": ["..."] }` |
+| Page state                                                   | Response                                                       |
+| ------------------------------------------------------------ | -------------------------------------------------------------- |
+| The original page is still open                              | `{ "pending": true }`                                          |
+| New-case form with a blank or matching ID and no rejection   | `{ "success": true }`                                          |
+| Visible form errors or an error alert for the submitted case | `{ "success": false, "errors": ["..."] }`                      |
+| A different case ID, unavailable form or timeout             | `{ "success": false, "interrupted": true, "errors": ["..."] }` |
+
+A rejection restores the previous status. An interruption leaves the row in
+Review. Both pause Beast Mode. A normal return to the form marks the row
+Submitted and advances to the next pending case.
 
 ### `getAttendingOptions`
 

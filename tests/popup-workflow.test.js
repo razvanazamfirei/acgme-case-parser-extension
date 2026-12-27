@@ -537,14 +537,55 @@ it("leaves the notes out when warnings are turned off", async () => {
   await settle(run);
 });
 
-it("pauses on an unconfirmed save, goes on without resending, and lists it at the end", async () => {
+it("moves through a batch without save banners or automatic resubmits", async () => {
+  openValid({}, {}, {});
+  chrome.tabs.sendMessage.mockImplementation((_id, msg, respond) => {
+    if (msg.action === "fillCase")
+      return respond({
+        success: true,
+        result: { success: true, fillId: "fill-1" },
+      });
+    if (msg.action === "submitCase") {
+      chrome.runtime.lastError = {
+        message: "The message channel closed before a response was received",
+      };
+      respond();
+      chrome.runtime.lastError = null;
+      return;
+    }
+    respond({ success: true });
+  });
+  const run = BeastMode.start();
+  await vi.runAllTimersAsync();
+  expect(BeastMode.isPaused).toBe(false);
+  await run;
+  expect(State.getStats()).toMatchObject({
+    submitted: 3,
+    pending: 0,
+    review: 0,
+  });
+  expect(sent()).toEqual(
+    ["C0", "C1", "C2"].flatMap((id) => [
+      `fillCase:${id}`,
+      `submitCase:${id}`,
+      `submitOutcome:${id}`,
+    ]),
+  );
+  expect(status()).toContain("All done!");
+  await settle(BeastMode.start());
+  expect(actions().filter((action) => action === "submitCase")).toHaveLength(3);
+});
+
+it("protects an interrupted submission from resending after CONTINUE", async () => {
   openValid({}, {});
-  let answer = { success: false, unconfirmed: true, errors: ["No answer."] };
+  let answer = { success: false, interrupted: true, errors: ["No answer."] };
   page(() => answer);
   const run = BeastMode.start();
   await vi.advanceTimersByTimeAsync(10_000);
   expect(BeastMode.isPaused).toBe(true);
   expect(status()).toContain("No answer.");
+  expect(status()).toContain("Check your ACGME case list");
+  expect(status()).toContain("Use Submit only if the case is missing");
   expect(State.getCaseStatus(0)).toBe("review");
   answer = { success: true };
   byId("beastModeBtn").click();

@@ -19,21 +19,23 @@ function send(tabId, message) {
   });
 }
 
-// ACGME loads another page after it accepts a submit. Ask that page whether the
-// case was saved, and give up once the tab has stopped loading without answering.
+// Wait for the new page's content script so it can report a rejection.
+// A normal case form is enough to continue, even without a save message.
 async function submitOutcome(tabId, caseId) {
   let quiet = 0;
-  for (let waited = 0; waited < 60000 && quiet < 3000; waited += 250) {
+  for (let waited = 0; ; waited += 250) {
     const { response } = await send(tabId, { action: "submitOutcome", caseId });
     if (response && !response.pending) return response;
+    if (quiet >= 3000 || waited >= 60000) break;
     const tab = await chrome.tabs.get(tabId).catch(() => null);
-    quiet = tab?.status === "loading" ? 0 : quiet + 250;
+    if (!tab) break;
+    quiet = tab.status === "loading" ? 0 : quiet + 250;
     await wait(250);
   }
   return {
     success: false,
-    unconfirmed: true,
-    errors: ["ACGME did not show whether it saved the case."],
+    interrupted: true,
+    errors: ["The ACGME case form is unavailable."],
   };
 }
 
@@ -161,8 +163,7 @@ export const ACGMEForm = {
         if (cancelled()) return { success: false, submitted: false };
         if (changed()) return rejectChange();
 
-        // Save the case as unconfirmed before sending it. If the popup closes
-        // during the save, the case must not come back as pending.
+        // Protect the row from a duplicate if the popup closes mid-submit.
         const previous = status;
         status = STATUS_TYPES.review;
         const update = (from, to) => {
@@ -193,7 +194,7 @@ export const ACGMEForm = {
         sent = true;
         const outcome = await submitCase(tab.id, caseData, result.fillId);
         result.submitted = outcome.success === true;
-        result.unconfirmed = outcome.unconfirmed === true;
+        result.interrupted = outcome.interrupted === true;
         result.warnings = [
           ...(result.warnings || []),
           ...(outcome.warnings || []),
@@ -206,7 +207,7 @@ export const ACGMEForm = {
         }
 
         if (result.submitted) await update(status, STATUS_TYPES.submitted);
-        else if (!result.unconfirmed) await update(status, previous);
+        else if (!result.interrupted) await update(status, previous);
       } else {
         result.submitted = false;
       }
@@ -257,7 +258,7 @@ export const ACGMEForm = {
       }
 
       UI.showStatus(msg, hasWarnings ? "warning" : "success");
-    } else if (andSubmit && result.unconfirmed) {
+    } else if (andSubmit && result.interrupted) {
       UI.showStatus(
         `${result.errors.join("; ")} The case is marked "review". Check your ACGME case list, then press Skip if it is there or Submit if it is missing.`,
         "error",

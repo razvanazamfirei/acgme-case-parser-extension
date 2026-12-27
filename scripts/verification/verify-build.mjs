@@ -16,6 +16,7 @@ assert.deepEqual(manifest.host_permissions, source.host_permissions);
 const [script] = manifest.content_scripts;
 assert.equal(manifest.content_scripts.length, 1);
 assert.deepEqual(script.matches, source.content_scripts[0].matches);
+assert.equal(script.run_at, source.content_scripts[0].run_at);
 for (const path of [
   manifest.action.default_popup,
   "xlsx.min.js",

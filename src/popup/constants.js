@@ -124,7 +124,7 @@ export const STATUS_TYPES = {
   pending: "pending",
   submitted: "submitted",
   skipped: "skipped",
-  // Sent, but ACGME has not confirmed the save. Never sent again automatically.
+  // Protect an interrupted submission from automatic retries.
   review: "review",
 };
 

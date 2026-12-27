@@ -413,16 +413,17 @@ function isInsertAction(action) {
   }
 }
 
-function newCaseForm() {
+function newCaseIdField() {
   if (!/^\/ads\/CaseLogs\/CaseEntry\/(New|Insert)\/?$/i.test(location.pathname))
     return null;
-  const form = document.getElementById(getFieldId("caseId"))?.form;
+  const field = document.getElementById(getFieldId("caseId"));
+  const form = field?.form;
   if (
     form?.method.toLowerCase() !== "post" ||
     !isInsertAction(form.getAttribute("action"))
   )
     return null;
-  return form;
+  return field;
 }
 
 function sameDay(a, b) {
@@ -480,7 +481,7 @@ function fillCase(caseData) {
     return result;
   };
   if (caseSent) return fail(ALREADY_SENT);
-  const form = newCaseForm();
+  const form = newCaseIdField()?.form;
   if (!form) return fail(NEW_CASE_REQUIRED);
   const { caseId, date, anesthesia } = caseData;
   if (!caseId?.trim() || !formatCaseDate(date))
@@ -672,7 +673,7 @@ function visibleMessages(selector) {
       !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
     )
       continue;
-    // biome-ignore lint/performance/useDomNodeTextContent: Hidden child text must not confirm a save.
+    // biome-ignore lint/performance/useDomNodeTextContent: Ignore hidden validation text.
     const text = el.innerText.trim();
     if (text) messages.add(text);
   }
@@ -686,7 +687,7 @@ function getVisibleErrors() {
 async function submitCase({ fillId, caseId, date, anesthesia }) {
   const refuse = (message) => ({ success: false, errors: [message] });
   if (caseSent) return refuse(ALREADY_SENT);
-  const form = newCaseForm();
+  const form = newCaseIdField()?.form;
   if (!form) return refuse(NEW_CASE_REQUIRED);
   if (
     !lastFill ||
@@ -744,40 +745,31 @@ async function submitCase({ fillId, caseId, date, anesthesia }) {
 
   return {
     success: false,
-    unconfirmed: true,
+    interrupted: true,
     errors: ["ACGME did not respond within a minute."],
   };
 }
 
-// The page that follows a submit reports what happened to the case.
+// ACGME navigates after taking the form. Check the returned page for a
+// rejection. A success banner is optional and can disappear before we arrive.
 function submitOutcome(caseId) {
   if (caseSent) return { pending: true };
-  const errors = visibleMessages(`${FORM_ERRORS}, .alert-danger`);
-  const field = newCaseForm() && document.getElementById(getFieldId("caseId"));
-  const confirmed = visibleMessages(".alert-success").some(
-    (text) =>
-      /^(?:successfully )?saved(?: successfully)?[.!]?$/i.test(text) ||
-      /^(?:the |your )?case(?: log| entry)? (?:has been |was )?(?:successfully )?(?:saved|created|added|submitted|inserted|recorded)(?: successfully)?[.!]?$/i.test(
-        text,
-      ),
+  const field = newCaseIdField();
+  if (!field || (field.value && field.value !== caseId)) {
+    return {
+      success: false,
+      interrupted: true,
+      errors: ["ACGME did not return to the expected case form."],
+    };
+  }
+
+  // A site-wide alert on a fresh form may be unrelated to this submission.
+  const errors = visibleMessages(
+    field.value === caseId
+      ? `${FORM_ERRORS}, .alert-danger`
+      : `${FORM_ERRORS}, form .alert-danger`,
   );
-  if (errors.length && !confirmed && field?.value === caseId)
-    return { success: false, errors };
-  if (
-    !errors.length &&
-    confirmed &&
-    field &&
-    (!field.value || field.value === caseId)
-  )
-    return { success: true };
-  // Navigation, an empty form, or contradictory alerts cannot prove a save.
-  return {
-    success: false,
-    unconfirmed: true,
-    errors: errors.length
-      ? errors
-      : ["ACGME did not show whether it saved the case."],
-  };
+  return errors.length ? { success: false, errors } : { success: true };
 }
 
 if (import.meta.env.MODE === "test") {
@@ -823,7 +815,7 @@ function handleMessage(message, _sender, sendResponse) {
         console.error("Error submitting case:", error);
         sendResponse({
           success: false,
-          unconfirmed: caseSent,
+          interrupted: caseSent,
           errors: [error.message],
         });
       });

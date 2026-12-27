@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Beast Mode and Submit count the case as Submitted when ACGME returns to the
+  entry form without a rejection. Beast Mode continues automatically even if
+  ACGME never displays a success banner. Interrupted submissions stay in Review
+  to prevent duplicate entries.
+
+## 1.6.0 - 2026-12-23
+
 - Combined spinal-epidural cases select Spinal and Epidural together. Cases
   imported as `GA; CSE` also retain GA. The extension checks these selections
   before submitting a case.

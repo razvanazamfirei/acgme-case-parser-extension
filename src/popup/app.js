@@ -293,8 +293,8 @@ const BeastMode = {
           console.warn(`Case ${i + 1} failed to submit:`, result);
           const errors = result?.errors?.join("; ") || "Check the ACGME form.";
           this.pause(
-            result?.unconfirmed
-              ? `ACGME may not have saved case ${i + 1}/${totalCases}: ${errors} Check your ACGME case list. CONTINUE goes to the next case. Submit sends this one again.`
+            result?.interrupted
+              ? `Case ${i + 1}/${totalCases} is marked Review. ${errors} Check your ACGME case list. CONTINUE moves on. Use Submit only if the case is missing.`
               : `Case ${i + 1}/${totalCases} failed to submit: ${errors} Click CONTINUE to retry or STOP to end.`,
           );
           await this.waitForResume();

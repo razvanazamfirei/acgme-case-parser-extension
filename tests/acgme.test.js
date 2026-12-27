@@ -254,7 +254,7 @@ describe("ACGMEForm", () => {
     });
 
     // ACGME loads another page once it takes the form, which closes the message
-    // channel. Only the answer of that next page says whether the case was saved.
+    // channel. The next page can report validation errors.
     async function submitThen(answer, { error, tab } = {}) {
       vi.useFakeTimers();
       try {
@@ -290,7 +290,7 @@ describe("ACGMEForm", () => {
       "The message channel closed before a response was received",
       "The page keeping the extension port is moved into back/forward cache, so the message channel is closed.",
     ])(
-      "counts a case as submitted once the next page says so: %s",
+      "counts a case as submitted when the new form has no rejection: %s",
       async (error) => {
         const result = await submitThen(() => ({ success: true }), { error });
         expect(result.submitted).toBe(true);
@@ -306,7 +306,7 @@ describe("ACGMEForm", () => {
       }));
       expect(result).toMatchObject({
         submitted: false,
-        unconfirmed: false,
+        interrupted: false,
         errors: ["Date is required"],
       });
       expect(State.getCaseStatus(0)).toBe("pending");
@@ -314,11 +314,32 @@ describe("ACGMEForm", () => {
 
     it("marks a case for review when no page answers", async () => {
       const result = await submitThen(() => undefined);
-      expect(result).toMatchObject({ submitted: false, unconfirmed: true });
+      expect(result).toMatchObject({ submitted: false, interrupted: true });
       expect(State.getCaseStatus(0)).toBe("review");
       expect(document.getElementById("statusMessage").textContent).toContain(
         "Check your ACGME case list",
       );
+    });
+
+    it("waits for a late content script without resubmitting", async () => {
+      let polls = 0;
+      const result = await submitThen(() =>
+        ++polls < 13 ? { pending: true } : { success: true },
+      );
+      expect(result.submitted).toBe(true);
+      expect(State.getCaseStatus(0)).toBe("submitted");
+      expect(
+        chrome.tabs.sendMessage.mock.calls.filter(
+          ([, msg]) => msg.action === "submitCase",
+        ),
+      ).toHaveLength(1);
+    });
+
+    it("protects the row if the previous document never gives way to a new one", async () => {
+      const result = await submitThen(() => ({ pending: true }));
+      expect(result).toMatchObject({ submitted: false, interrupted: true });
+      expect(asked()).toHaveLength(13);
+      expect(State.getCaseStatus(0)).toBe("review");
     });
 
     it("marks a case for review when the tab is closed", async () => {
@@ -327,7 +348,7 @@ describe("ACGMEForm", () => {
           throw new Error("No tab with id: 42");
         },
       });
-      expect(result.unconfirmed).toBe(true);
+      expect(result.interrupted).toBe(true);
     });
 
     it("waits for a slow save for as long as the tab is loading", async () => {
